@@ -10,7 +10,7 @@
 | **5** | Meeting Intelligence | **APPROVED** | `GeminiIntelligenceService` (`gemini-3.5-flash`, `LOW` thinking: `6.76s`), `EvidenceValidator`, `/analyze` endpoint, 31/31 unit/route tests, 9-case adversarial check, and Chrome WebM Stage 2+3 E2E passed and committed. |
 | **6** | Persistence & Sharing | **APPROVED** | 4-table `node:sqlite` DB (`SqliteMeetingStore`), cryptographic `shareToken`, read-only `/api/share/:token` + `/s/:token`, `GET /api/meetings` disabled, 33/33 tests + real server-restart incognito Chrome check passed and committed. |
 | **7** | Frontend Product Experience & Integration | **APPROVED** | Dark SaaS UI (Landing, Recording, Processing, Report w/ click-to-highlight evidence, title edit, action toggles, `/s/:token`), SPA `dist/` serving, 35/35 tests, and single-origin Chrome E2E passed and committed. |
-| **8** | End-to-End QA & Deployment | **PROPOSED** | Phase 8 proposal submitted for approval. |
+| **8** | End-to-End QA & Deployment | **APPROVED** | `Dockerfile`, `.dockerignore`, updated `README.md`, `demo:seed` fallback, `docs/QA_AND_DEMO.md`, secret audit, 35/35 tests, and fresh-profile Chrome QA drills passed and committed. |
 
 ## Locked Architectural Decisions (Phase 0)
 
