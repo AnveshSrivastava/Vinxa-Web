@@ -86,8 +86,12 @@ export function attachTranscribeGateway(
       upstreamClosedUnexpectedly = false;
 
       try {
-        const session = await sessionFactory({
-          onInterim: (text) => {
+        const meeting = options.meetingStore
+          ? await options.meetingStore.getMeeting(meetingId)
+          : null;
+        const session = await sessionFactory(
+          {
+            onInterim: (text) => {
             const interim = assembler.onInterim(text);
             if (interim) {
               sendJson(ws, {
@@ -134,7 +138,9 @@ export function attachTranscribeGateway(
               });
             }
           },
-        });
+          },
+          { language: meeting?.language }
+        );
 
         if (clientStopped) {
           session.close();

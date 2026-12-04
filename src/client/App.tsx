@@ -5,7 +5,9 @@ import type { AudioSourceMode, CaptureStatus, RecordedAudioResult } from '../aud
 import type {
   LiveConnectionState,
   LiveTranscriptSegment,
+  MeetingBookmark,
   MeetingDto,
+  MeetingLanguage,
   ShareLinkResponse,
 } from '../shared/protocol';
 import { LiveTranscriptionClient } from '../transcription/LiveTranscriptionClient';
@@ -34,6 +36,8 @@ function OwnerWorkspaceView() {
   const [screen, setScreen] = useState<ActiveScreen>('setup');
   const [titleInput, setTitleInput] = useState('Product & Engineering Sync');
   const [source, setSource] = useState<AudioSourceMode>('microphone');
+  const [language, setLanguage] = useState<MeetingLanguage>('auto');
+  const [bookmarks, setBookmarks] = useState<MeetingBookmark[]>([]);
   const [captureStatus, setCaptureStatus] = useState<CaptureStatus>('idle');
   const [elapsedMs, setElapsedMs] = useState(0);
   const [rmsLevel, setRmsLevel] = useState(0);
@@ -70,6 +74,8 @@ function OwnerWorkspaceView() {
         setMeeting(data);
         setTitleInput(data.title);
         setSource(data.source);
+        setLanguage(data.language);
+        setBookmarks(data.bookmarks);
         if (data.shareToken) {
           setSharePath(`/s/${data.shareToken}`);
         }
@@ -143,6 +149,7 @@ function OwnerWorkspaceView() {
     setLiveSegments([]);
     setInterimText('');
     setLiveDetail(null);
+    setBookmarks([]);
     setMeeting(null);
     setSharePath(null);
 
@@ -155,7 +162,7 @@ function OwnerWorkspaceView() {
       const res = await fetch('/api/meetings', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title: cleanTitle, source }),
+        body: JSON.stringify({ title: cleanTitle, source, language }),
       });
       if (!res.ok) {
         throw new Error(`Unable to initialize meeting (${res.status}).`);
@@ -335,11 +342,34 @@ function OwnerWorkspaceView() {
     }
   }
 
+  async function handleAddBookmark(label: string) {
+    const meetingId = activeMeetingIdRef.current ?? meeting?.id;
+    if (!meetingId) return;
+
+    const timestampMs = engineRef.current ? engineRef.current.getElapsedMs() : elapsedMs;
+    try {
+      const res = await fetch(`/api/meetings/${encodeURIComponent(meetingId)}/bookmarks`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ timestampMs, label }),
+      });
+      if (!res.ok) return;
+      const saved = (await res.json()) as MeetingBookmark;
+      setBookmarks((prev) => [...prev, saved]);
+      setMeeting((prev) =>
+        prev ? { ...prev, bookmarks: [...prev.bookmarks, saved] } : prev
+      );
+    } catch {
+      // Keep recording uninterrupted if bookmark POST fails transiently
+    }
+  }
+
   function handleResetToNewMeeting() {
     liveClientRef.current?.dispose();
     void engineRef.current?.dispose();
     activeMeetingIdRef.current = null;
     setMeeting(null);
+    setBookmarks([]);
     setSharePath(null);
     setErrorMsg(null);
     setNoticeMsg(null);
@@ -392,6 +422,8 @@ function OwnerWorkspaceView() {
       <RecordingView
         title={titleInput.trim() || 'Untitled Meeting'}
         source={source}
+        language={language}
+        bookmarks={bookmarks}
         status={captureStatus}
         elapsedMs={elapsedMs}
         rmsLevel={rmsLevel}
@@ -399,6 +431,7 @@ function OwnerWorkspaceView() {
         liveDetail={liveDetail}
         segments={liveSegments}
         interimText={interimText}
+        onAddBookmark={(label) => void handleAddBookmark(label)}
         onPause={handlePause}
         onResume={handleResume}
         onStop={() => void handleStop()}
@@ -445,6 +478,8 @@ function OwnerWorkspaceView() {
       onTitleChange={setTitleInput}
       source={source}
       onSourceChange={setSource}
+      language={language}
+      onLanguageChange={setLanguage}
       isStarting={captureStatus === 'requesting_permission'}
       errorMsg={errorMsg}
       onStart={() => void handleStart()}

@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import { AudioTranscriptionConfigMode, GoogleGenAI } from '@google/genai';
+import type { MeetingLanguage } from '../../shared/protocol.js';
 import type { BatchTranscriptionPart } from '../transcription/TranscriptReconciler.js';
 
 export class BatchTranscriptionError extends Error {
@@ -18,14 +19,26 @@ export class BatchTranscriptionError extends Error {
   }
 }
 
+export interface BatchTranscriptionOptions {
+  language?: MeetingLanguage;
+}
+
 export interface BatchTranscriptionService {
-  transcribeFile(filePath: string, mimeType: string): Promise<BatchTranscriptionPart[]>;
+  transcribeFile(
+    filePath: string,
+    mimeType: string,
+    options?: BatchTranscriptionOptions
+  ): Promise<BatchTranscriptionPart[]>;
 }
 
 export interface GeminiBatchClientLike {
   uploadFile(filePath: string, mimeType: string): Promise<{ name?: string; uri: string }>;
   deleteFile(name: string): Promise<void>;
-  transcribeUploadedFile(fileUri: string, mimeType: string): Promise<BatchTranscriptionPart[]>;
+  transcribeUploadedFile(
+    fileUri: string,
+    mimeType: string,
+    options?: BatchTranscriptionOptions
+  ): Promise<BatchTranscriptionPart[]>;
 }
 
 const DEFAULT_RETRY_DELAYS_MS = [1000, 2500];
@@ -89,7 +102,16 @@ export function createGeminiBatchClient(options: {
     async deleteFile(name: string) {
       await uploadClient.files.delete({ name }).catch(() => {});
     },
-    async transcribeUploadedFile(fileUri: string, mimeType: string) {
+    async transcribeUploadedFile(
+      fileUri: string,
+      mimeType: string,
+      transcribeOptions?: BatchTranscriptionOptions
+    ) {
+      const languageCodes =
+        transcribeOptions?.language && transcribeOptions.language !== 'auto'
+          ? [transcribeOptions.language]
+          : [];
+
       const response = await batchClient.models.generateContent({
         model: options.model,
         contents: [{ fileData: { fileUri, mimeType } }],
@@ -98,6 +120,7 @@ export function createGeminiBatchClient(options: {
             mode: AudioTranscriptionConfigMode.VERBATIM,
             diarization: true,
             wordTimestamp: true,
+            languageCodes,
           },
         },
       });
@@ -133,7 +156,11 @@ export function createBatchTranscriptionService(options: {
   const retryDelays = options.retryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS;
 
   return {
-    async transcribeFile(filePath: string, rawMimeType: string): Promise<BatchTranscriptionPart[]> {
+    async transcribeFile(
+      filePath: string,
+      rawMimeType: string,
+      transcribeOptions?: BatchTranscriptionOptions
+    ): Promise<BatchTranscriptionPart[]> {
       const stat = await fs.stat(filePath).catch(() => null);
       if (!stat || stat.size < 100) {
         throw new BatchTranscriptionError(
@@ -150,7 +177,11 @@ export function createBatchTranscriptionService(options: {
         let lastErr: unknown;
         for (let attempt = 0; attempt <= retryDelays.length; attempt++) {
           try {
-            return await options.client.transcribeUploadedFile(uploaded.uri, mimeType);
+            return await options.client.transcribeUploadedFile(
+              uploaded.uri,
+              mimeType,
+              transcribeOptions
+            );
           } catch (err) {
             lastErr = err;
             const status = getHttpStatus(err);

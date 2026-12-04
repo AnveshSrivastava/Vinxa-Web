@@ -1,5 +1,10 @@
 import { GoogleGenAI, ThinkingLevel, Type, type Schema } from '@google/genai';
-import type { MeetingNotes, TranscriptSegment } from '../../shared/protocol.js';
+import {
+  getLanguageLabel,
+  type MeetingLanguage,
+  type MeetingNotes,
+  type TranscriptSegment,
+} from '../../shared/protocol.js';
 import type { IntelligenceThinkingMode } from '../config.js';
 import {
   RawIntelligenceZodSchema,
@@ -23,7 +28,10 @@ export class IntelligenceGenerationError extends Error {
 }
 
 export interface IntelligenceService {
-  generateNotes(segments: readonly TranscriptSegment[]): Promise<MeetingNotes>;
+  generateNotes(
+    segments: readonly TranscriptSegment[],
+    options?: { language?: MeetingLanguage }
+  ): Promise<MeetingNotes>;
 }
 
 export interface GeminiIntelligenceClientLike {
@@ -86,11 +94,19 @@ function formatTime(ms: number): string {
   return `${m}:${s}`;
 }
 
-export function buildIntelligencePrompt(segments: readonly TranscriptSegment[]): string {
+export function buildIntelligencePrompt(
+  segments: readonly TranscriptSegment[],
+  language?: MeetingLanguage
+): string {
   const lines = segments.map((seg) => {
     const speaker = seg.speakerLabel ?? 'Speaker';
     return `[${seg.id}] ${speaker} (${formatTime(seg.startMs)}-${formatTime(seg.endMs)}): ${seg.text}`;
   });
+
+  const languageLine =
+    language && language !== 'auto'
+      ? `\n5. LANGUAGE CONTEXT: Primary meeting language is ${getLanguageLabel(language)} (${language}). Preserve proper names, technical terms, and transcript meaning faithfully.`
+      : '';
 
   return `You are a strict meeting intelligence analyst. Extract accurate, evidence-backed structured notes from the transcript below.
 
@@ -102,7 +118,7 @@ RULES:
 3. ACTION ITEMS: Extract concrete follow-up tasks.
    - Set "assignee" to null if no owner is explicitly named. Never guess or invent an owner.
    - Set "deadline" to null if no due date or timeframe is explicitly stated. Never invent a deadline.
-4. EVIDENCE CITATIONS: Every entry in "decisions", "actionItems", and "unresolvedIssues" MUST cite the exact transcript segment IDs (e.g. "S4", "S7") that directly support it in "evidenceSegmentIds". Never invent segment IDs.
+4. EVIDENCE CITATIONS: Every entry in "decisions", "actionItems", and "unresolvedIssues" MUST cite the exact transcript segment IDs (e.g. "S4", "S7") that directly support it in "evidenceSegmentIds". Never invent segment IDs.${languageLine}
 
 Transcript:
 ${lines.join('\n')}`;
@@ -173,7 +189,10 @@ export function createIntelligenceService(options: {
   const retryDelays = options.retryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS;
 
   return {
-    async generateNotes(segments: readonly TranscriptSegment[]): Promise<MeetingNotes> {
+    async generateNotes(
+      segments: readonly TranscriptSegment[],
+      genOptions?: { language?: MeetingLanguage }
+    ): Promise<MeetingNotes> {
       if (segments.length === 0) {
         throw new IntelligenceGenerationError(
           'EMPTY_TRANSCRIPT',
@@ -183,7 +202,7 @@ export function createIntelligenceService(options: {
       }
 
       const validSegmentIds = new Set(segments.map((s) => s.id));
-      const prompt = buildIntelligencePrompt(segments);
+      const prompt = buildIntelligencePrompt(segments, genOptions?.language);
 
       let lastErr: unknown;
       for (let attempt = 0; attempt <= retryDelays.length; attempt++) {

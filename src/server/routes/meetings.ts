@@ -4,6 +4,7 @@ import path from 'node:path';
 import express, { type Router } from 'express';
 import multer from 'multer';
 import { z } from 'zod';
+import { SUPPORTED_LANGUAGES, type MeetingLanguage } from '../../shared/protocol.js';
 import {
   BatchTranscriptionError,
   type BatchTranscriptionService,
@@ -15,6 +16,7 @@ import { reconcileBatchTranscription } from '../transcription/TranscriptReconcil
 const CreateMeetingSchema = z.object({
   title: z.string().trim().min(1).max(160).optional(),
   source: z.enum(['microphone', 'tab', 'combined']),
+  language: z.enum(SUPPORTED_LANGUAGES).optional(),
 });
 
 const PatchMeetingSchema = z.object({
@@ -23,6 +25,11 @@ const PatchMeetingSchema = z.object({
 
 const PatchActionItemSchema = z.object({
   status: z.enum(['pending', 'completed']),
+});
+
+const CreateBookmarkSchema = z.object({
+  timestampMs: z.number().finite().min(0),
+  label: z.string().trim().max(120).optional(),
 });
 
 async function safeUnlink(filePath: string | null | undefined): Promise<void> {
@@ -64,9 +71,29 @@ export function createMeetingsRouter(options: {
     const record = await options.store.createMeeting({
       title: parsed.data.title ?? 'Untitled Meeting',
       source: parsed.data.source,
+      language: parsed.data.language ?? 'auto',
     });
 
     res.status(201).json(toMeetingDto(record));
+  });
+
+  router.post('/:id/bookmarks', async (req, res) => {
+    const parsed = CreateBookmarkSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid bookmark payload.' });
+      return;
+    }
+
+    const bookmark = await options.store.addBookmark(req.params.id, {
+      timestampMs: parsed.data.timestampMs,
+      label: parsed.data.label ?? '',
+    });
+    if (!bookmark) {
+      res.status(404).json({ error: 'Meeting not found.' });
+      return;
+    }
+
+    res.status(201).json(bookmark);
   });
 
   router.get('/:id', async (req, res) => {
@@ -151,7 +178,9 @@ export function createMeetingsRouter(options: {
     await options.store.markProcessingStarted(meetingId, { stage: 'generating_insights' });
 
     try {
-      const notes = await options.intelligenceService.generateNotes(activeSegments);
+      const notes = await options.intelligenceService.generateNotes(activeSegments, {
+        language: meeting.language,
+      });
       const saved = await options.store.saveInsights(meetingId, notes);
       return {
         ok: true as const,
@@ -171,7 +200,12 @@ export function createMeetingsRouter(options: {
     }
   }
 
-  async function runEnrichment(meetingId: string, audioPath: string, mimeType: string) {
+  async function runEnrichment(
+    meetingId: string,
+    audioPath: string,
+    mimeType: string,
+    language: MeetingLanguage
+  ) {
     if (!options.batchService) {
       const updated = await options.store.markEnrichmentFailed(meetingId, {
         errorMessage: 'Server GEMINI_API_KEY is not configured for batch transcription.',
@@ -186,7 +220,9 @@ export function createMeetingsRouter(options: {
     }
 
     try {
-      const rawParts = await options.batchService.transcribeFile(audioPath, mimeType);
+      const rawParts = await options.batchService.transcribeFile(audioPath, mimeType, {
+        language,
+      });
       const reconciled = reconcileBatchTranscription(meetingId, rawParts);
 
       if (reconciled.segments.length === 0) {
@@ -283,7 +319,7 @@ export function createMeetingsRouter(options: {
       endedAt: Number.isFinite(endedAtRaw) ? endedAtRaw : undefined,
     });
 
-    const result = await runEnrichment(meeting.id, file.path, mimeType);
+    const result = await runEnrichment(meeting.id, file.path, mimeType, meeting.language);
     if (result.ok) {
       res.status(200).json(result.meeting);
     } else {
@@ -320,7 +356,8 @@ export function createMeetingsRouter(options: {
     const result = await runEnrichment(
       meeting.id,
       meeting.audioPath,
-      meeting.audioMimeType || 'audio/webm'
+      meeting.audioMimeType || 'audio/webm',
+      meeting.language
     );
     if (result.ok) {
       res.status(200).json(result.meeting);

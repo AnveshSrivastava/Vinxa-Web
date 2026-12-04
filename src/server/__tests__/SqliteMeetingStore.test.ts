@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 import { SqliteMeetingStore } from '../store/SqliteMeetingStore.js';
 
@@ -132,5 +133,64 @@ describe('SqliteMeetingStore', () => {
     expect(reanalyzed?.notes?.decisions).toHaveLength(0);
 
     store2.close();
+  });
+
+  it('safely migrates legacy Phase 6-8 SQLite DBs missing language and bookmarks_json without data loss', async () => {
+    const dbPath = await makeDbPath();
+
+    // Create a legacy DB lacking `language` and `bookmarks_json`
+    const legacyDb = new DatabaseSync(dbPath);
+    legacyDb.exec(`
+      CREATE TABLE meetings (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        source TEXT NOT NULL,
+        status TEXT NOT NULL,
+        processing_stage TEXT,
+        processing_error TEXT,
+        retry_count INTEGER NOT NULL DEFAULT 0,
+        started_at INTEGER NOT NULL,
+        ended_at INTEGER,
+        duration_ms INTEGER NOT NULL DEFAULT 0,
+        audio_path TEXT,
+        audio_mime_type TEXT,
+        audio_deleted_at INTEGER,
+        share_token TEXT UNIQUE,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      INSERT INTO meetings (
+        id, title, source, status, started_at, duration_ms, share_token, created_at, updated_at
+      ) VALUES (
+        'legacy-mtg-1', 'Pre-Upgrade Sync', 'microphone', 'completed', 1700000000000, 42000, 'legacy_tok_1234567890', 1700000000000, 1700000000000
+      );
+    `);
+    legacyDb.close();
+
+    // Open with SqliteMeetingStore -> PRAGMA table_info migration runs automatically
+    const migratedStore = new SqliteMeetingStore(dbPath);
+    const legacyRow = await migratedStore.getMeeting('legacy-mtg-1');
+    expect(legacyRow).not.toBeNull();
+    expect(legacyRow!.title).toBe('Pre-Upgrade Sync');
+    expect(legacyRow!.language).toBe('auto');
+    expect(legacyRow!.bookmarks).toEqual([]);
+    expect(legacyRow!.shareToken).toBe('legacy_tok_1234567890');
+
+    // Adding a bookmark to the upgraded row and creating a new multi-language meeting both work
+    const bm = await migratedStore.addBookmark('legacy-mtg-1', {
+      timestampMs: 12_400,
+      label: 'Legacy Follow-up',
+    });
+    expect(bm?.label).toBe('Legacy Follow-up');
+
+    const newMeeting = await migratedStore.createMeeting({
+      title: 'Hindi Sync',
+      source: 'combined',
+      language: 'hi-IN',
+    });
+    expect(newMeeting.language).toBe('hi-IN');
+    expect(newMeeting.bookmarks).toEqual([]);
+
+    migratedStore.close();
   });
 });

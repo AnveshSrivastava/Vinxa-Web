@@ -1,12 +1,20 @@
-import { useEffect, useRef } from 'react';
-import { Mic, Monitor, Pause, Play, Square, Wifi, WifiOff } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Bookmark, Globe, Mic, Monitor, Pause, Play, Square, Wifi, WifiOff } from 'lucide-react';
 import type { AudioSourceMode, CaptureStatus } from '../../audio/types';
-import type { LiveConnectionState, LiveTranscriptSegment } from '../../shared/protocol';
+import {
+  getLanguageLabel,
+  type LiveConnectionState,
+  type LiveTranscriptSegment,
+  type MeetingBookmark,
+  type MeetingLanguage,
+} from '../../shared/protocol';
 import { formatDuration } from '../format';
 
 interface RecordingViewProps {
   title: string;
   source: AudioSourceMode;
+  language: MeetingLanguage;
+  bookmarks: readonly MeetingBookmark[];
   status: CaptureStatus;
   elapsedMs: number;
   rmsLevel: number;
@@ -14,6 +22,7 @@ interface RecordingViewProps {
   liveDetail: string | null;
   segments: readonly LiveTranscriptSegment[];
   interimText: string;
+  onAddBookmark: (label: string) => void;
   onPause: () => void;
   onResume: () => void;
   onStop: () => void;
@@ -24,6 +33,8 @@ const METER_BARS = [0.35, 0.55, 0.75, 0.95, 1.0, 0.85, 0.65, 0.9, 0.7, 0.5, 0.8,
 export function RecordingView({
   title,
   source,
+  language,
+  bookmarks,
   status,
   elapsedMs,
   rmsLevel,
@@ -31,11 +42,13 @@ export function RecordingView({
   liveDetail,
   segments,
   interimText,
+  onAddBookmark,
   onPause,
   onResume,
   onStop,
 }: RecordingViewProps) {
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
+  const [bookmarkLabel, setBookmarkLabel] = useState('');
   const isPaused = status === 'paused';
   const signalStrength = Math.min(1, rmsLevel * 4.5);
 
@@ -53,6 +66,11 @@ export function RecordingView({
           : { label: liveState, cls: 'bg-slate-800 text-slate-300 border-slate-700', icon: Wifi };
 
   const WsIcon = wsBadge.icon;
+
+  function submitBookmark() {
+    onAddBookmark(bookmarkLabel);
+    setBookmarkLabel('');
+  }
 
   return (
     <div className="min-h-screen px-4 py-6 sm:py-8">
@@ -93,6 +111,10 @@ export function RecordingView({
                   </>
                 )}
               </span>
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs bg-slate-900 border border-slate-700 text-slate-300">
+                <Globe className="w-3 h-3 text-slate-400" />
+                {getLanguageLabel(language)}
+              </span>
               <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs border ${wsBadge.cls}`}>
                 <WsIcon className="w-3 h-3" />
                 {wsBadge.label}
@@ -131,12 +153,59 @@ export function RecordingView({
         )}
 
         <section className="rounded-2xl bg-[#111827] border border-slate-800 flex flex-col">
-          <div className="px-5 py-3.5 border-b border-slate-800 flex items-center justify-between">
-            <h2 className="text-sm font-medium text-slate-200">Live Transcript</h2>
-            <span className="text-xs text-slate-400">
-              {segments.length} {segments.length === 1 ? 'segment' : 'segments'}
-            </span>
+          <div className="px-5 py-3.5 border-b border-slate-800 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <h2 className="text-sm font-medium text-slate-200">Live Transcript</h2>
+              <span className="text-xs text-slate-400">
+                {segments.length} {segments.length === 1 ? 'segment' : 'segments'}
+              </span>
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                submitBookmark();
+              }}
+              className="flex items-center gap-2"
+            >
+              <input
+                type="text"
+                value={bookmarkLabel}
+                onChange={(e) => setBookmarkLabel(e.target.value)}
+                placeholder="Bookmark label (optional)"
+                maxLength={120}
+                aria-label="Bookmark label"
+                className="w-44 sm:w-52 rounded-lg bg-slate-950/80 border border-slate-800 px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-1 focus:ring-indigo-500/60"
+              />
+              <button
+                type="submit"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 px-3 py-1.5 text-xs font-medium text-amber-200 transition-colors shrink-0"
+              >
+                <Bookmark className="w-3.5 h-3.5" />
+                <span>Bookmark Moment</span>
+              </button>
+            </form>
           </div>
+
+          {bookmarks.length > 0 && (
+            <div className="px-5 py-2.5 border-b border-slate-800/80 bg-slate-950/30 flex flex-wrap items-center gap-2">
+              <span className="text-[11px] uppercase tracking-wider text-slate-500 font-medium">
+                Bookmarks:
+              </span>
+              {bookmarks.map((bm) => (
+                <span
+                  key={bm.id}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs bg-amber-500/10 border border-amber-500/25 text-amber-200"
+                >
+                  <Bookmark className="w-3 h-3 text-amber-400" />
+                  <span className="font-mono text-[11px] text-amber-300/90">
+                    {formatDuration(bm.timestampMs)}
+                  </span>
+                  <span>{bm.label}</span>
+                </span>
+              ))}
+            </div>
+          )}
 
           <div
             className="vinxa-scroll p-5 min-h-[300px] max-h-[55vh] overflow-y-auto space-y-3"

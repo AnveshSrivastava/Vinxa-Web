@@ -4,7 +4,9 @@ import type {
   AudioSourceMode,
   LiveTranscriptSegment,
   MeetingActionItem,
+  MeetingBookmark,
   MeetingDecision,
+  MeetingLanguage,
   MeetingNotes,
   MeetingStatus,
   ProcessingStage,
@@ -24,6 +26,8 @@ interface MeetingRow {
   id: string;
   title: string;
   source: AudioSourceMode;
+  language?: MeetingLanguage;
+  bookmarks_json?: string;
   status: MeetingStatus;
   processing_stage: ProcessingStage;
   processing_error: string | null;
@@ -156,10 +160,22 @@ export class SqliteMeetingStore implements MeetingStore {
         }
       : null;
 
+    let bookmarks: MeetingBookmark[] = [];
+    if (row.bookmarks_json) {
+      try {
+        const parsed = JSON.parse(row.bookmarks_json);
+        if (Array.isArray(parsed)) bookmarks = parsed as MeetingBookmark[];
+      } catch {
+        bookmarks = [];
+      }
+    }
+
     return {
       id: row.id,
       title: row.title,
       source: row.source,
+      language: row.language ?? 'auto',
+      bookmarks,
       status: row.status,
       processingStage: row.processing_stage ?? null,
       processingError: row.processing_error ?? null,
@@ -184,22 +200,24 @@ export class SqliteMeetingStore implements MeetingStore {
     id?: string;
     title: string;
     source: AudioSourceMode;
+    language?: MeetingLanguage;
     startedAt?: number;
   }): Promise<MeetingRecordInternal> {
     const now = Date.now();
     const id = input.id?.trim() || randomUUID();
     const title = input.title.trim() || 'Untitled Meeting';
+    const language: MeetingLanguage = input.language ?? 'auto';
     const startedAt = input.startedAt ?? now;
 
     this.db
       .prepare(
         `INSERT INTO meetings (
-          id, title, source, status, processing_stage, processing_error, retry_count,
+          id, title, source, language, bookmarks_json, status, processing_stage, processing_error, retry_count,
           started_at, ended_at, duration_ms, audio_path, audio_mime_type, audio_deleted_at,
           share_token, created_at, updated_at
-        ) VALUES (?, ?, ?, 'recording', NULL, NULL, 0, ?, NULL, 0, NULL, NULL, NULL, NULL, ?, ?)`
+        ) VALUES (?, ?, ?, ?, '[]', 'recording', NULL, NULL, 0, ?, NULL, 0, NULL, NULL, NULL, NULL, ?, ?)`
       )
-      .run(id, title, input.source, startedAt, now, now);
+      .run(id, title, input.source, language, startedAt, now, now);
 
     return (await this.getMeeting(id))!;
   }
@@ -243,6 +261,27 @@ export class SqliteMeetingStore implements MeetingStore {
       .prepare('UPDATE meetings SET title = ?, updated_at = ? WHERE id = ?')
       .run(nextTitle, Date.now(), id);
     return this.getMeeting(id);
+  }
+
+  async addBookmark(
+    meetingId: string,
+    input: { timestampMs: number; label: string }
+  ): Promise<MeetingBookmark | null> {
+    const current = await this.getMeeting(meetingId);
+    if (!current) return null;
+
+    const bookmark: MeetingBookmark = {
+      id: `bm-${current.bookmarks.length + 1}`,
+      timestampMs: Math.max(0, Math.floor(input.timestampMs)),
+      label: input.label.trim() || `Bookmark ${current.bookmarks.length + 1}`,
+      createdAt: Date.now(),
+    };
+    const nextBookmarks = [...current.bookmarks, bookmark];
+    this.db
+      .prepare('UPDATE meetings SET bookmarks_json = ?, updated_at = ? WHERE id = ?')
+      .run(JSON.stringify(nextBookmarks), Date.now(), meetingId);
+
+    return bookmark;
   }
 
   async toggleActionItemStatus(

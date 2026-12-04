@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Bookmark,
   Calendar,
   Check,
   CheckCircle2,
   Circle,
   Copy,
   ExternalLink,
+  Globe,
   HelpCircle,
   Lock,
   Mic,
@@ -18,18 +20,24 @@ import {
   User,
   X,
 } from 'lucide-react';
-import type {
-  AudioSourceMode,
-  MeetingNotes,
-  MeetingStatus,
-  Speaker,
-  TranscriptSegment,
+import {
+  findNearestSegmentId,
+  getLanguageLabel,
+  type AudioSourceMode,
+  type MeetingBookmark,
+  type MeetingLanguage,
+  type MeetingNotes,
+  type MeetingStatus,
+  type Speaker,
+  type TranscriptSegment,
 } from '../../shared/protocol';
 import { formatDuration, formatTimestamp, getSpeakerBadgeClass } from '../format';
 
 export interface ReportData {
   title: string;
   source: AudioSourceMode;
+  language?: MeetingLanguage;
+  bookmarks?: MeetingBookmark[];
   status: MeetingStatus;
   startedAt: number;
   durationMs: number;
@@ -200,6 +208,10 @@ export function MeetingReportView({
                       Microphone
                     </>
                   )}
+                </span>
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-slate-900 border border-slate-800 text-slate-300">
+                  <Globe className="w-3 h-3 text-slate-400" />
+                  {getLanguageLabel(report.language)}
                 </span>
                 <span className="text-slate-400">
                   {formatTimestamp(report.startedAt)} · {formatDuration(report.durationMs)}
@@ -567,6 +579,41 @@ export function MeetingReportView({
                 {report.transcript.length} segments
               </span>
             </div>
+
+            {report.bookmarks && report.bookmarks.length > 0 && (
+              <div className="px-4 py-3 border-b border-slate-800/80 bg-slate-950/30 space-y-2">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-amber-300/90">
+                  <Bookmark className="w-3 h-3" />
+                  <span>Bookmarked Moments ({report.bookmarks.length})</span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {report.bookmarks.map((bm) => {
+                    const targetSegId = findNearestSegmentId(report.transcript, bm.timestampMs);
+                    return (
+                      <button
+                        key={bm.id}
+                        type="button"
+                        disabled={!targetSegId}
+                        onClick={() => {
+                          if (targetSegId) jumpToSegment(targetSegId);
+                        }}
+                        title={
+                          targetSegId
+                            ? `Jump to ${targetSegId} (${formatDuration(bm.timestampMs)})`
+                            : formatDuration(bm.timestampMs)
+                        }
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-200 transition-colors disabled:opacity-50"
+                      >
+                        <span className="font-mono text-[11px] text-amber-300">
+                          {formatDuration(bm.timestampMs)}
+                        </span>
+                        <span>{bm.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             <div className="vinxa-scroll p-4 max-h-[70vh] overflow-y-auto space-y-2.5">
               {report.transcript.length === 0 ? (

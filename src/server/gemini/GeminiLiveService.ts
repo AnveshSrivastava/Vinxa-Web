@@ -1,4 +1,5 @@
 import { AudioTranscriptionConfigMode, GoogleGenAI, Modality, type Session } from '@google/genai';
+import type { MeetingLanguage } from '../../shared/protocol.js';
 import type { LiveTranscriptionMode } from '../config.js';
 
 export interface LiveSessionCallbacks {
@@ -16,7 +17,10 @@ export interface LiveTranscriptionSession {
   close(): void;
 }
 
-export type LiveSessionFactory = (callbacks: LiveSessionCallbacks) => Promise<LiveTranscriptionSession>;
+export type LiveSessionFactory = (
+  callbacks: LiveSessionCallbacks,
+  sessionOptions?: { language?: MeetingLanguage }
+) => Promise<LiveTranscriptionSession>;
 
 export function createGeminiLiveSessionFactory(options: {
   apiKey: string;
@@ -33,7 +37,10 @@ export function createGeminiLiveSessionFactory(options: {
       ? AudioTranscriptionConfigMode.SMART
       : AudioTranscriptionConfigMode.VERBATIM;
 
-  return async (callbacks: LiveSessionCallbacks): Promise<LiveTranscriptionSession> => {
+  return async (
+    callbacks: LiveSessionCallbacks,
+    sessionOptions?: { language?: MeetingLanguage }
+  ): Promise<LiveTranscriptionSession> => {
     let closed = false;
     let sessionRef: Session | null = null;
 
@@ -45,12 +52,18 @@ export function createGeminiLiveSessionFactory(options: {
     });
     let didOpen = false;
 
+    const languageCodes =
+      sessionOptions?.language && sessionOptions.language !== 'auto'
+        ? [sessionOptions.language]
+        : [];
+
     const session = await ai.live.connect({
       model: options.model,
       config: {
         responseModalities: [Modality.TEXT],
         inputAudioTranscription: {
           mode: sdkMode,
+          languageCodes,
         },
       },
       callbacks: {

@@ -1,11 +1,14 @@
-import { AlertCircle, Mic, Monitor, Play, ShieldCheck, Sparkles } from 'lucide-react';
+import { AlertCircle, Globe, Mic, Monitor, Play, ShieldCheck, Sparkles } from 'lucide-react';
 import type { AudioSourceMode } from '../../audio/types';
+import { LANGUAGE_OPTIONS, type MeetingLanguage } from '../../shared/protocol';
 
 interface LandingSetupViewProps {
   title: string;
   onTitleChange: (next: string) => void;
   source: AudioSourceMode;
   onSourceChange: (next: AudioSourceMode) => void;
+  language: MeetingLanguage;
+  onLanguageChange: (next: MeetingLanguage) => void;
   isStarting: boolean;
   errorMsg: string | null;
   onStart: () => void;
@@ -16,6 +19,8 @@ export function LandingSetupView({
   onTitleChange,
   source,
   onSourceChange,
+  language,
+  onLanguageChange,
   isStarting,
   errorMsg,
   onStart,
@@ -129,6 +134,26 @@ export function LandingSetupView({
                 Tab capture requires a desktop browser supporting <code>getDisplayMedia</code> (Chrome or Edge recommended).
               </p>
             )}
+          </div>
+
+          <div className="space-y-2">
+            <label htmlFor="meeting-language" className="flex items-center gap-1.5 text-xs font-medium uppercase tracking-wider text-slate-400">
+              <Globe className="w-3.5 h-3.5 text-slate-400" />
+              <span>Meeting Language</span>
+            </label>
+            <select
+              id="meeting-language"
+              value={language}
+              disabled={isStarting}
+              onChange={(e) => onLanguageChange(e.target.value as MeetingLanguage)}
+              className="w-full rounded-xl bg-slate-950/70 border border-slate-800 px-3.5 py-2.5 text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/60 focus:border-indigo-500/60"
+            >
+              {LANGUAGE_OPTIONS.map((opt) => (
+                <option key={opt.code} value={opt.code}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
           </div>
 
           <div className="flex items-start gap-2.5 rounded-xl bg-slate-950/60 border border-slate-800/80 px-3.5 py-3 text-xs text-slate-400">

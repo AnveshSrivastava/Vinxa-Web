@@ -11,6 +11,8 @@
 | **6** | Persistence & Sharing | **APPROVED** | 4-table `node:sqlite` DB (`SqliteMeetingStore`), cryptographic `shareToken`, read-only `/api/share/:token` + `/s/:token`, `GET /api/meetings` disabled, 33/33 tests + real server-restart incognito Chrome check passed and committed. |
 | **7** | Frontend Product Experience & Integration | **APPROVED** | Dark SaaS UI (Landing, Recording, Processing, Report w/ click-to-highlight evidence, title edit, action toggles, `/s/:token`), SPA `dist/` serving, 35/35 tests, and single-origin Chrome E2E passed and committed. |
 | **8** | End-to-End QA & Deployment | **APPROVED** | `Dockerfile`, `.dockerignore`, updated `README.md`, `demo:seed` fallback, `docs/QA_AND_DEMO.md`, secret audit, 35/35 tests, and fresh-profile Chrome QA drills passed and committed. |
+| **9** | Live Moment Bookmarks & Multi-Language Capture | **APPROVED** | Live bookmarks (`bookmarks_json`), 7-language setup + Stage 1/2/3 propagation, safe `PRAGMA table_info` SQLite migrations, 43/43 tests, and Chrome `/`, `/meetings/:id`, & incognito `/s/:token` E2E passed and committed. |
+| **10** | Task Workflows, Commitments & Jira/ADO Webhook Export | **PROPOSED** | Phase 10 proposal submitted for approval. |
 
 ## Locked Architectural Decisions (Phase 0)
 

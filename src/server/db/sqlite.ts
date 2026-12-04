@@ -2,6 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
+interface TableInfoColumn {
+  name: string;
+}
+
 export function openDatabase(databasePath: string): DatabaseSync {
   if (databasePath !== ':memory:') {
     fs.mkdirSync(path.dirname(databasePath), { recursive: true });
@@ -16,6 +20,8 @@ export function openDatabase(databasePath: string): DatabaseSync {
       id TEXT PRIMARY KEY,
       title TEXT NOT NULL,
       source TEXT NOT NULL,
+      language TEXT NOT NULL DEFAULT 'auto',
+      bookmarks_json TEXT NOT NULL DEFAULT '[]',
       status TEXT NOT NULL,
       processing_stage TEXT,
       processing_error TEXT,
@@ -76,6 +82,19 @@ export function openDatabase(databasePath: string): DatabaseSync {
       FOREIGN KEY (meeting_id) REFERENCES meetings(id) ON DELETE CASCADE
     );
   `);
+
+  // Safe additive migrations for pre-existing Phase 6–8 SQLite files
+  const existingCols = new Set(
+    (db.prepare('PRAGMA table_info(meetings);').all() as unknown as TableInfoColumn[]).map(
+      (c) => c.name
+    )
+  );
+  if (!existingCols.has('language')) {
+    db.exec("ALTER TABLE meetings ADD COLUMN language TEXT NOT NULL DEFAULT 'auto';");
+  }
+  if (!existingCols.has('bookmarks_json')) {
+    db.exec("ALTER TABLE meetings ADD COLUMN bookmarks_json TEXT NOT NULL DEFAULT '[]';");
+  }
 
   return db;
 }

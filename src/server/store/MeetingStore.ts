@@ -2,7 +2,9 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import type {
   AudioSourceMode,
   LiveTranscriptSegment,
+  MeetingBookmark,
   MeetingDto,
+  MeetingLanguage,
   MeetingNotes,
   MeetingStatus,
   ProcessingStage,
@@ -15,6 +17,8 @@ export interface MeetingRecordInternal {
   id: string;
   title: string;
   source: AudioSourceMode;
+  language: MeetingLanguage;
+  bookmarks: MeetingBookmark[];
   status: MeetingStatus;
   processingStage: ProcessingStage;
   processingError: string | null;
@@ -46,6 +50,8 @@ export function toMeetingDto(record: MeetingRecordInternal): MeetingDto {
     id: record.id,
     title: record.title,
     source: record.source,
+    language: record.language,
+    bookmarks: record.bookmarks,
     status: record.status,
     processingStage: record.processingStage,
     processingError: record.processingError,
@@ -79,6 +85,8 @@ export function toSharedMeetingDto(record: MeetingRecordInternal): SharedMeeting
   return {
     title: record.title,
     source: record.source,
+    language: record.language,
+    bookmarks: record.bookmarks,
     status: record.status,
     startedAt: record.startedAt,
     endedAt: record.endedAt,
@@ -99,12 +107,17 @@ export interface MeetingStore {
     id?: string;
     title: string;
     source: AudioSourceMode;
+    language?: MeetingLanguage;
     startedAt?: number;
   }): Promise<MeetingRecordInternal>;
   getMeeting(id: string): Promise<MeetingRecordInternal | null>;
   getByShareToken(token: string): Promise<MeetingRecordInternal | null>;
   generateShareToken(meetingId: string): Promise<string | null>;
   updateTitle(id: string, title: string): Promise<MeetingRecordInternal | null>;
+  addBookmark(
+    meetingId: string,
+    input: { timestampMs: number; label: string }
+  ): Promise<MeetingBookmark | null>;
   toggleActionItemStatus(
     meetingId: string,
     itemId: string,
@@ -152,6 +165,7 @@ export class InMemoryMeetingStore implements MeetingStore {
     id?: string;
     title: string;
     source: AudioSourceMode;
+    language?: MeetingLanguage;
     startedAt?: number;
   }): Promise<MeetingRecordInternal> {
     const now = Date.now();
@@ -160,6 +174,8 @@ export class InMemoryMeetingStore implements MeetingStore {
       id,
       title: input.title.trim() || 'Untitled Meeting',
       source: input.source,
+      language: input.language ?? 'auto',
+      bookmarks: [],
       status: 'recording',
       processingStage: null,
       processingError: null,
@@ -212,6 +228,24 @@ export class InMemoryMeetingStore implements MeetingStore {
     rec.title = title.trim() || rec.title;
     rec.updatedAt = Date.now();
     return structuredClone(rec);
+  }
+
+  async addBookmark(
+    meetingId: string,
+    input: { timestampMs: number; label: string }
+  ): Promise<MeetingBookmark | null> {
+    const rec = this.records.get(meetingId);
+    if (!rec) return null;
+
+    const bookmark: MeetingBookmark = {
+      id: `bm-${rec.bookmarks.length + 1}`,
+      timestampMs: Math.max(0, Math.floor(input.timestampMs)),
+      label: input.label.trim() || `Bookmark ${rec.bookmarks.length + 1}`,
+      createdAt: Date.now(),
+    };
+    rec.bookmarks.push(bookmark);
+    rec.updatedAt = Date.now();
+    return structuredClone(bookmark);
   }
 
   async toggleActionItemStatus(

@@ -1,5 +1,39 @@
 export type AudioSourceMode = 'microphone' | 'tab' | 'combined';
 
+export const SUPPORTED_LANGUAGES = [
+  'auto',
+  'en-US',
+  'hi-IN',
+  'es-ES',
+  'fr-FR',
+  'de-DE',
+  'ja-JP',
+] as const;
+
+export type MeetingLanguage = (typeof SUPPORTED_LANGUAGES)[number];
+
+export const LANGUAGE_OPTIONS: ReadonlyArray<{ code: MeetingLanguage; label: string }> = [
+  { code: 'auto', label: 'Auto-detect' },
+  { code: 'en-US', label: 'English' },
+  { code: 'hi-IN', label: 'Hindi' },
+  { code: 'es-ES', label: 'Spanish' },
+  { code: 'fr-FR', label: 'French' },
+  { code: 'de-DE', label: 'German' },
+  { code: 'ja-JP', label: 'Japanese' },
+];
+
+export function getLanguageLabel(code: MeetingLanguage | string | undefined): string {
+  const found = LANGUAGE_OPTIONS.find((opt) => opt.code === code);
+  return found ? found.label : 'Auto-detect';
+}
+
+export interface MeetingBookmark {
+  id: string;
+  timestampMs: number;
+  label: string;
+  createdAt: number;
+}
+
 export type MeetingStatus =
   | 'recording'
   | 'processing'
@@ -81,6 +115,8 @@ export interface MeetingDto {
   id: string;
   title: string;
   source: AudioSourceMode;
+  language: MeetingLanguage;
+  bookmarks: MeetingBookmark[];
   status: MeetingStatus;
   processingStage: ProcessingStage;
   processingError: string | null;
@@ -101,6 +137,8 @@ export interface MeetingDto {
 export interface SharedMeetingDto {
   title: string;
   source: AudioSourceMode;
+  language: MeetingLanguage;
+  bookmarks: MeetingBookmark[];
   status: MeetingStatus;
   startedAt: number;
   endedAt: number | null;
@@ -135,6 +173,34 @@ export type ServerWsMessage =
   | { type: 'final'; segment: LiveTranscriptSegment; replacedSegmentId?: string }
   | { type: 'status'; state: LiveConnectionState; detail?: string }
   | { type: 'error'; code: string; message: string; recoverable: boolean };
+
+/**
+ * Resolves a bookmark timestamp to the containing transcript segment,
+ * or the nearest segment by interval distance when falling in a silence gap.
+ */
+export function findNearestSegmentId(
+  segments: readonly TranscriptSegment[],
+  timestampMs: number
+): string | null {
+  if (segments.length === 0) return null;
+
+  let bestId = segments[0].id;
+  let bestDist = Infinity;
+
+  for (const seg of segments) {
+    if (timestampMs >= seg.startMs && timestampMs <= seg.endMs) {
+      return seg.id;
+    }
+    const dist =
+      timestampMs < seg.startMs ? seg.startMs - timestampMs : timestampMs - seg.endMs;
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestId = seg.id;
+    }
+  }
+
+  return bestId;
+}
 
 /**
  * Encodes a 4-byte uint32LE elapsedMs header followed by raw 16kHz Int16 PCM bytes.
