@@ -3,8 +3,8 @@
 | Phase | Name | Status | Notes |
 |---|---|---|---|
 | **0** | Product Discovery & Architecture Lock | **APPROVED** | Lean docs & architecture locked and committed. |
-| **1** | Environment & Gemini Integration Validation | **PROPOSED** | Phase 1 proposal submitted for approval. |
-| **2** | Audio Capture Engine | NOT STARTED | — |
+| **1** | Environment & Gemini Integration Validation | **APPROVED** | Live (`v1beta`), Batch (`v1alpha`), Structured JSON (`gemini-3.5-flash`), and error tests passed and committed. |
+| **2** | Audio Capture Engine | **PROPOSED** | Phase 2 proposal submitted for approval. |
 | **3** | Real-Time Transcription | NOT STARTED | — |
 | **4** | Final Transcription Enrichment | NOT STARTED | — |
 | **5** | Meeting Intelligence | NOT STARTED | — |
