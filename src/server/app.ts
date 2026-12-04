@@ -9,6 +9,11 @@ import {
   type BatchTranscriptionService,
 } from './gemini/GeminiBatchTranscriptionService.js';
 import {
+  createCrossMeetingQaService,
+  createGeminiCrossMeetingQaClient,
+  type CrossMeetingQaService,
+} from './gemini/GeminiCrossMeetingQaService.js';
+import {
   createGeminiIntelligenceClient,
   createIntelligenceService,
   type IntelligenceService,
@@ -29,6 +34,7 @@ export interface AppServerOptions {
   sessionFactory?: LiveSessionFactory | null;
   batchService?: BatchTranscriptionService | null;
   intelligenceService?: IntelligenceService | null;
+  crossMeetingQaService?: CrossMeetingQaService | null;
   stopDrainMs?: number;
   distDir?: string;
 }
@@ -38,6 +44,7 @@ export function createExpressApp(options: {
   store: MeetingStore;
   batchService: BatchTranscriptionService | null;
   intelligenceService: IntelligenceService | null;
+  crossMeetingQaService?: CrossMeetingQaService | null;
   distDir?: string;
 }): Express {
   const app = express();
@@ -60,6 +67,7 @@ export function createExpressApp(options: {
       store: options.store,
       batchService: options.batchService,
       intelligenceService: options.intelligenceService,
+      crossMeetingQaService: options.crossMeetingQaService ?? null,
       tempAudioDir: options.config.tempAudioDir,
     })
   );
@@ -123,11 +131,25 @@ export function createVinxaServer(options: AppServerOptions = {}) {
           })
         : null;
 
+  const crossMeetingQaService =
+    options.crossMeetingQaService !== undefined
+      ? options.crossMeetingQaService
+      : config.geminiApiKey
+        ? createCrossMeetingQaService({
+            client: createGeminiCrossMeetingQaClient({
+              apiKey: config.geminiApiKey,
+              model: config.geminiIntelligenceModel,
+              thinkingLevel: config.geminiIntelligenceThinking,
+            }),
+          })
+        : null;
+
   const app = createExpressApp({
     config,
     store,
     batchService,
     intelligenceService,
+    crossMeetingQaService,
     distDir: options.distDir,
   });
   const httpServer = http.createServer(app);

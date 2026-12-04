@@ -133,13 +133,13 @@ Transcript:
 ${lines.join('\n')}`;
 }
 
-function toSdkThinkingLevel(mode: IntelligenceThinkingMode): ThinkingLevel {
+export function toSdkThinkingLevel(mode: IntelligenceThinkingMode): ThinkingLevel {
   if (mode === 'MINIMAL') return ThinkingLevel.MINIMAL;
   if (mode === 'MEDIUM') return ThinkingLevel.MEDIUM;
   return ThinkingLevel.LOW;
 }
 
-function getHttpStatus(err: unknown): number | null {
+export function getHttpStatus(err: unknown): number | null {
   if (err && typeof err === 'object' && 'status' in err && typeof err.status === 'number') {
     return err.status;
   }
@@ -150,7 +150,7 @@ function getHttpStatus(err: unknown): number | null {
   return null;
 }
 
-function isRetryable(err: unknown): boolean {
+export function isRetryable(err: unknown): boolean {
   const status = getHttpStatus(err);
   if (status === 429 || status === 500 || status === 502 || status === 503 || status === 504) {
     return true;

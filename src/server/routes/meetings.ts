@@ -13,13 +13,17 @@ import {
   BatchTranscriptionError,
   type BatchTranscriptionService,
 } from '../gemini/GeminiBatchTranscriptionService.js';
+import {
+  CrossMeetingQaError,
+  type CrossMeetingQaService,
+} from '../gemini/GeminiCrossMeetingQaService.js';
 import type { IntelligenceService } from '../gemini/GeminiIntelligenceService.js';
 import {
   WebhookDeliveryError,
   WebhookValidationError,
   dispatchWebhookExport,
 } from '../services/WebhookExporter.js';
-import { toMeetingDto, type MeetingStore } from '../store/MeetingStore.js';
+import { toMeetingDto, type MeetingRecordInternal, type MeetingStore } from '../store/MeetingStore.js';
 import { reconcileBatchTranscription } from '../transcription/TranscriptReconciler.js';
 
 const CreateMeetingSchema = z.object({
@@ -71,6 +75,11 @@ const CreateBookmarkSchema = z.object({
   label: z.string().trim().max(120).optional(),
 });
 
+const CrossMeetingAskSchema = z.object({
+  question: z.string().trim().min(2).max(500),
+  meetingIds: z.array(z.string().trim().min(1).max(120)).min(1).max(20),
+});
+
 async function safeUnlink(filePath: string | null | undefined): Promise<void> {
   if (!filePath) return;
   await fsp.unlink(filePath).catch(() => {});
@@ -80,6 +89,7 @@ export function createMeetingsRouter(options: {
   store: MeetingStore;
   batchService: BatchTranscriptionService | null;
   intelligenceService: IntelligenceService | null;
+  crossMeetingQaService?: CrossMeetingQaService | null;
   tempAudioDir: string;
 }): Router {
   fs.mkdirSync(options.tempAudioDir, { recursive: true });
@@ -114,6 +124,49 @@ export function createMeetingsRouter(options: {
     });
 
     res.status(201).json(toMeetingDto(record));
+  });
+
+  router.post('/ask', async (req, res) => {
+    const parsed = CrossMeetingAskSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: 'Provide a question (2-500 chars) and 1-20 saved meeting IDs.',
+      });
+      return;
+    }
+
+    if (!options.crossMeetingQaService) {
+      res.status(503).json({
+        error: 'Cross-meeting Q&A service is not configured.',
+      });
+      return;
+    }
+
+    const uniqueIds = Array.from(new Set(parsed.data.meetingIds));
+    const records = await Promise.all(uniqueIds.map((id) => options.store.getMeeting(id)));
+    const loadedMeetings = records.filter((r): r is MeetingRecordInternal => Boolean(r));
+
+    if (loadedMeetings.length === 0) {
+      res.status(400).json({
+        error: 'None of the selected meetings were found in storage.',
+      });
+      return;
+    }
+
+    try {
+      const answer = await options.crossMeetingQaService.answerQuestion(
+        parsed.data.question,
+        loadedMeetings
+      );
+      res.status(200).json(answer);
+    } catch (err) {
+      if (err instanceof CrossMeetingQaError) {
+        const status = err.code === 'NO_MEETINGS' ? 400 : 502;
+        res.status(status).json({ error: err.message });
+        return;
+      }
+      res.status(500).json({ error: 'Cross-meeting Q&A failed unexpectedly.' });
+    }
   });
 
   router.post('/:id/bookmarks', async (req, res) => {

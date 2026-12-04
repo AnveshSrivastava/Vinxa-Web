@@ -69,6 +69,7 @@ interface MeetingReportViewProps {
   sharePath?: string | null;
   isBusy?: boolean;
   noticeMsg?: string | null;
+  initialHighlightSegmentId?: string | null;
   onSaveTitle?: (nextTitle: string) => Promise<void>;
   onUpdateActionItem?: (itemId: string, patch: ActionItemPatch) => Promise<void>;
   onMergeTasks?: (
@@ -372,6 +373,7 @@ export function MeetingReportView({
   sharePath,
   isBusy = false,
   noticeMsg,
+  initialHighlightSegmentId,
   onSaveTitle,
   onUpdateActionItem,
   onMergeTasks,
@@ -406,6 +408,15 @@ export function MeetingReportView({
   useEffect(() => {
     setTitleDraft(report.title);
   }, [report.title]);
+
+  useEffect(() => {
+    if (!initialHighlightSegmentId) return;
+    if (report.transcript.some((s) => s.id === initialHighlightSegmentId)) {
+      // Defer slightly so DOM segment refs are bound after render
+      const id = window.setTimeout(() => jumpToSegment(initialHighlightSegmentId), 40);
+      return () => window.clearTimeout(id);
+    }
+  }, [initialHighlightSegmentId, report.transcript]);
 
   useEffect(() => {
     return () => {

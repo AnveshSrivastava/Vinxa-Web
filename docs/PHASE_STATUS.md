@@ -13,6 +13,7 @@
 | **8** | End-to-End QA & Deployment | **APPROVED** | `Dockerfile`, `.dockerignore`, updated `README.md`, `demo:seed` fallback, `docs/QA_AND_DEMO.md`, secret audit, 35/35 tests, and fresh-profile Chrome QA drills passed and committed. |
 | **9** | Live Moment Bookmarks & Multi-Language Capture | **APPROVED** | Live bookmarks (`bookmarks_json`), 7-language setup + Stage 1/2/3 propagation, safe `PRAGMA table_info` SQLite migrations, 43/43 tests, and Chrome `/`, `/meetings/:id`, & incognito `/s/:token` E2E passed and committed. |
 | **10** | Task Workflows, Commitments & Jira/ADO Webhook Export | **APPROVED** | Decision categories, By Owner / Copy Task Pack / Merge Task Pack, inline assign & Confirm Done, SSRF-safe Jira/ADO/Generic webhook export verified and committed. |
+| **11** | Scoped Cross-Meeting Q&A | **APPROVED** | Browser `localStorage`-scoped `POST /api/meetings/ask` with verified `[Meeting Title · S4]` deep-link jump highlighting verified and committed. |
 
 ## Locked Architectural Decisions (Phase 0)
 

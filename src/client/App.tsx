@@ -17,6 +17,12 @@ import { LandingSetupView } from './components/LandingSetupView';
 import { type ActionItemPatch, MeetingReportView } from './components/MeetingReportView';
 import { ProcessingView } from './components/ProcessingView';
 import { RecordingView } from './components/RecordingView';
+import {
+  clearRecentMeetings,
+  loadRecentMeetings,
+  rememberMeeting,
+  type RecentMeetingEntry,
+} from './recentMeetings';
 import { SharedReportView } from './SharedReportView';
 
 type ActiveScreen = 'setup' | 'recording' | 'processing' | 'report';
@@ -58,37 +64,72 @@ function OwnerWorkspaceView() {
   const [processingStep, setProcessingStep] = useState('Diarizing speakers & generating notes…');
   const [isBusyAction, setIsBusyAction] = useState(false);
   const [sharePath, setSharePath] = useState<string | null>(null);
+  const [recentMeetings, setRecentMeetings] = useState<RecentMeetingEntry[]>(() =>
+    loadRecentMeetings()
+  );
+  const [initialHighlightSegmentId, setInitialHighlightSegmentId] = useState<string | null>(null);
 
   useEffect(() => {
-    const pathMatch = window.location.pathname.match(/^\/meetings\/([A-Za-z0-9_-]+)$/);
-    const params = new URLSearchParams(window.location.search);
-    const initialId = pathMatch?.[1] ?? params.get('meetingId');
-    if (!initialId) return;
+    if (meeting?.id) {
+      setRecentMeetings(rememberMeeting({ id: meeting.id, title: meeting.title }));
+    }
+  }, [meeting?.id, meeting?.title]);
+
+  async function openMeetingById(
+    targetId: string,
+    segmentId?: string | null,
+    pushHistory = true
+  ) {
+    const cleanSeg = segmentId?.trim() || null;
+    if (pushHistory) {
+      const url = cleanSeg
+        ? `/meetings/${encodeURIComponent(targetId)}?seg=${encodeURIComponent(cleanSeg)}`
+        : `/meetings/${encodeURIComponent(targetId)}`;
+      window.history.pushState({}, '', url);
+    }
 
     setLoadingInitial(true);
-    void fetch(`/api/meetings/${encodeURIComponent(initialId)}`)
-      .then(async (r) => {
-        if (!r.ok) {
-          setInitialNotFound('This meeting report could not be found.');
-          return;
-        }
-        const data = (await r.json()) as MeetingDto;
-        setMeeting(data);
-        setTitleInput(data.title);
-        setSource(data.source);
-        setLanguage(data.language);
-        setBookmarks(data.bookmarks);
-        if (data.shareToken) {
-          setSharePath(`/s/${data.shareToken}`);
-        }
-        setScreen('report');
-      })
-      .catch(() => {
-        setInitialNotFound('Failed to load meeting report.');
-      })
-      .finally(() => {
-        setLoadingInitial(false);
-      });
+    setInitialNotFound(null);
+    setInitialHighlightSegmentId(cleanSeg);
+    try {
+      const r = await fetch(`/api/meetings/${encodeURIComponent(targetId)}`);
+      if (!r.ok) {
+        setInitialNotFound('This meeting report could not be found.');
+        return;
+      }
+      const data = (await r.json()) as MeetingDto;
+      setMeeting(data);
+      setTitleInput(data.title);
+      setSource(data.source);
+      setLanguage(data.language);
+      setBookmarks(data.bookmarks);
+      setSharePath(data.shareToken ? `/s/${data.shareToken}` : null);
+      setScreen('report');
+    } catch {
+      setInitialNotFound('Failed to load meeting report.');
+    } finally {
+      setLoadingInitial(false);
+    }
+  }
+
+  useEffect(() => {
+    function syncFromLocation() {
+      const pathMatch = window.location.pathname.match(/^\/meetings\/([A-Za-z0-9_-]+)$/);
+      const params = new URLSearchParams(window.location.search);
+      const initialId = pathMatch?.[1] ?? params.get('meetingId');
+      const segParam = params.get('seg');
+      if (initialId) {
+        void openMeetingById(initialId, segParam, false);
+      } else {
+        setMeeting(null);
+        setInitialHighlightSegmentId(null);
+        setScreen('setup');
+      }
+    }
+
+    syncFromLocation();
+    window.addEventListener('popstate', syncFromLocation);
+    return () => window.removeEventListener('popstate', syncFromLocation);
   }, []);
 
   useEffect(() => {
@@ -410,6 +451,7 @@ function OwnerWorkspaceView() {
     void engineRef.current?.dispose();
     activeMeetingIdRef.current = null;
     setMeeting(null);
+    setInitialHighlightSegmentId(null);
     setBookmarks([]);
     setSharePath(null);
     setErrorMsg(null);
@@ -418,6 +460,7 @@ function OwnerWorkspaceView() {
     setElapsedMs(0);
     setLiveSegments([]);
     setInterimText('');
+    setRecentMeetings(loadRecentMeetings());
     window.history.pushState({}, '', '/');
     setScreen('setup');
   }
@@ -503,6 +546,7 @@ function OwnerWorkspaceView() {
         sharePath={sharePath}
         isBusy={isBusyAction}
         noticeMsg={noticeMsg}
+        initialHighlightSegmentId={initialHighlightSegmentId}
         onSaveTitle={handleSaveTitle}
         onUpdateActionItem={handleUpdateActionItem}
         onMergeTasks={handleMergeTasks}
@@ -526,6 +570,12 @@ function OwnerWorkspaceView() {
       isStarting={captureStatus === 'requesting_permission'}
       errorMsg={errorMsg}
       onStart={() => void handleStart()}
+      recentMeetings={recentMeetings}
+      onOpenRecentMeeting={(meetingId, segId) => void openMeetingById(meetingId, segId)}
+      onClearRecentMeetings={() => {
+        clearRecentMeetings();
+        setRecentMeetings([]);
+      }}
     />
   );
 }

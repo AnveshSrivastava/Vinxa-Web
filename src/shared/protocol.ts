@@ -174,6 +174,25 @@ export interface ShareLinkResponse {
   sharePath: string;
 }
 
+export interface CrossMeetingCitation {
+  meetingId: string;
+  meetingTitle: string;
+  segmentId: string;
+  quote: string;
+}
+
+export interface CrossMeetingAskRequest {
+  question: string;
+  meetingIds: string[];
+}
+
+export interface CrossMeetingAskResponse {
+  answer: string;
+  citations: CrossMeetingCitation[];
+  searchedMeetingCount: number;
+  modelUsed: string;
+}
+
 export type LiveConnectionState =
   | 'idle'
   | 'connecting'
