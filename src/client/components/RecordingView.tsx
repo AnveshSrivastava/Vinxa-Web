@@ -75,8 +75,23 @@ export function RecordingView({
                 {isPaused ? 'Paused' : 'Recording'}
               </span>
               <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs bg-slate-900 border border-slate-700 text-slate-300">
-                {source === 'tab' ? <Monitor className="w-3 h-3" /> : <Mic className="w-3 h-3" />}
-                {source === 'tab' ? 'Browser Tab' : 'Microphone'}
+                {source === 'combined' ? (
+                  <>
+                    <Mic className="w-3 h-3" />
+                    <Monitor className="w-3 h-3" />
+                    Mic + Tab
+                  </>
+                ) : source === 'tab' ? (
+                  <>
+                    <Monitor className="w-3 h-3" />
+                    Browser Tab
+                  </>
+                ) : (
+                  <>
+                    <Mic className="w-3 h-3" />
+                    Microphone
+                  </>
+                )}
               </span>
               <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs border ${wsBadge.cls}`}>
                 <WsIcon className="w-3 h-3" />

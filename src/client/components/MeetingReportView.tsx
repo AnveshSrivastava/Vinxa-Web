@@ -183,8 +183,23 @@ export function MeetingReportView({
                   </span>
                 )}
                 <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-slate-900 border border-slate-800 text-slate-300">
-                  {report.source === 'tab' ? <Monitor className="w-3 h-3" /> : <Mic className="w-3 h-3" />}
-                  {report.source === 'tab' ? 'Browser Tab' : 'Microphone'}
+                  {report.source === 'combined' ? (
+                    <>
+                      <Mic className="w-3 h-3" />
+                      <Monitor className="w-3 h-3" />
+                      Mic + Tab
+                    </>
+                  ) : report.source === 'tab' ? (
+                    <>
+                      <Monitor className="w-3 h-3" />
+                      Browser Tab
+                    </>
+                  ) : (
+                    <>
+                      <Mic className="w-3 h-3" />
+                      Microphone
+                    </>
+                  )}
                 </span>
                 <span className="text-slate-400">
                   {formatTimestamp(report.startedAt)} · {formatDuration(report.durationMs)}

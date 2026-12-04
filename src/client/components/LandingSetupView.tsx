@@ -62,7 +62,7 @@ export function LandingSetupView({
             <span className="block text-xs font-medium uppercase tracking-wider text-slate-400">
               Audio Source
             </span>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <button
                 type="button"
                 disabled={isStarting}
@@ -97,12 +97,34 @@ export function LandingSetupView({
                   <span>Browser Tab</span>
                 </div>
                 <p className="mt-1.5 text-xs text-slate-400 leading-relaxed">
-                  Capture remote call audio from a Chrome or Edge tab. Check{' '}
-                  <strong className="text-slate-200 font-medium">“Share tab audio”</strong> when prompted.
+                  Capture remote call audio from a tab. Check{' '}
+                  <strong className="text-slate-200 font-medium">“Share tab audio”</strong>.
+                </p>
+              </button>
+
+              <button
+                type="button"
+                disabled={isStarting}
+                onClick={() => onSourceChange('combined')}
+                className={`text-left rounded-xl p-4 border transition-all ${
+                  source === 'combined'
+                    ? 'bg-indigo-500/10 border-indigo-500/60 ring-1 ring-indigo-500/40'
+                    : 'bg-slate-950/40 border-slate-800 hover:border-slate-700'
+                }`}
+              >
+                <div className="flex items-center gap-2 font-medium text-sm text-slate-100">
+                  <Mic className={`w-3.5 h-3.5 ${source === 'combined' ? 'text-indigo-400' : 'text-slate-400'}`} />
+                  <span className="text-slate-500 text-xs">+</span>
+                  <Monitor className={`w-3.5 h-3.5 ${source === 'combined' ? 'text-indigo-400' : 'text-slate-400'}`} />
+                  <span>Mic + Tab</span>
+                </div>
+                <p className="mt-1.5 text-xs text-slate-400 leading-relaxed">
+                  Best for Google Meet, Zoom, or Teams web calls. Check{' '}
+                  <strong className="text-slate-200 font-medium">“Share tab audio”</strong> and use headphones to prevent echo.
                 </p>
               </button>
             </div>
-            {source === 'tab' && !supportsDisplayMedia && (
+            {(source === 'tab' || source === 'combined') && !supportsDisplayMedia && (
               <p className="text-xs text-amber-300">
                 Tab capture requires a desktop browser supporting <code>getDisplayMedia</code> (Chrome or Edge recommended).
               </p>

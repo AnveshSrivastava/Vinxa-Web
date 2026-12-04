@@ -14,7 +14,7 @@ import { reconcileBatchTranscription } from '../transcription/TranscriptReconcil
 
 const CreateMeetingSchema = z.object({
   title: z.string().trim().min(1).max(160).optional(),
-  source: z.enum(['microphone', 'tab']),
+  source: z.enum(['microphone', 'tab', 'combined']),
 });
 
 const PatchMeetingSchema = z.object({

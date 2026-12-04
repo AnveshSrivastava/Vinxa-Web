@@ -40,11 +40,13 @@ export class AudioCaptureEngine {
 
   private status: CaptureStatus = 'idle';
   private source: AudioSourceMode | null = null;
-  private rawStream: MediaStream | null = null;
-  private audioStream: MediaStream | null = null;
+  private rawStreams: MediaStream[] = [];
+  private audioStreams: MediaStream[] = [];
   private mediaRecorder: MediaRecorder | null = null;
   private audioContext: AudioContext | null = null;
-  private sourceNode: MediaStreamAudioSourceNode | null = null;
+  private sourceNodes: MediaStreamAudioSourceNode[] = [];
+  private mixerGainNode: GainNode | null = null;
+  private destinationNode: MediaStreamAudioDestinationNode | null = null;
   private workletNode: AudioWorkletNode | null = null;
   private silentGainNode: GainNode | null = null;
 
@@ -102,38 +104,23 @@ export class AudioCaptureEngine {
     this.source = source;
     this.setStatus('requesting_permission');
 
-    let rawStream: MediaStream;
+    let acquired: { rawStreams: MediaStream[]; audioStreams: MediaStream[] };
     try {
-      rawStream = await this.acquireStream(source);
+      acquired = await this.acquireStreams(source);
     } catch (err) {
-      const normalized = normalizeCaptureError(err, source);
+      const normalized =
+        err instanceof AudioCaptureError ? err : normalizeCaptureError(err, source);
       this.setStatus('error');
       this.callbacks.onError?.(normalized);
       throw normalized;
     }
 
-    this.rawStream = rawStream;
-    const audioTracks = rawStream.getAudioTracks();
-    if (audioTracks.length === 0) {
-      this.stopAllTracks(rawStream);
-      this.rawStream = null;
-      const missingErr = new AudioCaptureError(
-        'MISSING_AUDIO_TRACK',
-        source === 'tab'
-          ? 'No audio track was detected in your shared tab. Re-share and make sure "Share tab audio" is checked.'
-          : 'No active audio track was provided by the selected microphone.'
-      );
-      this.setStatus('error');
-      this.callbacks.onError?.(missingErr);
-      throw missingErr;
-    }
-
-    const audioStream = new MediaStream(audioTracks);
-    this.audioStream = audioStream;
+    this.rawStreams = acquired.rawStreams;
+    this.audioStreams = acquired.audioStreams;
 
     try {
-      await this.setupAudioWorklet(audioStream);
-      this.setupMediaRecorder(audioStream);
+      const recorderStream = await this.setupAudioPipeline(acquired.audioStreams);
+      this.setupMediaRecorder(recorderStream);
     } catch (err) {
       const normalized =
         err instanceof AudioCaptureError
@@ -151,7 +138,7 @@ export class AudioCaptureEngine {
       throw normalized;
     }
 
-    this.attachUnexpectedTrackEndHandlers(rawStream);
+    this.attachUnexpectedTrackEndHandlers(this.rawStreams);
 
     this.accumulatedActiveMs = 0;
     this.activeSegmentStartedAt = this.now();
@@ -222,14 +209,20 @@ export class AudioCaptureEngine {
         { recoverable: false }
       );
     }
-    if (source === 'microphone' && typeof navigator.mediaDevices.getUserMedia !== 'function') {
+    if (
+      (source === 'microphone' || source === 'combined') &&
+      typeof navigator.mediaDevices.getUserMedia !== 'function'
+    ) {
       throw new AudioCaptureError(
         'UNSUPPORTED_BROWSER',
         'Microphone capture (getUserMedia) is not supported in this browser.',
         { recoverable: false }
       );
     }
-    if (source === 'tab' && typeof navigator.mediaDevices.getDisplayMedia !== 'function') {
+    if (
+      (source === 'tab' || source === 'combined') &&
+      typeof navigator.mediaDevices.getDisplayMedia !== 'function'
+    ) {
       throw new AudioCaptureError(
         'UNSUPPORTED_BROWSER',
         'Browser tab capture (getDisplayMedia) is not supported in this browser. Use desktop Chrome or Edge.',
@@ -252,9 +245,10 @@ export class AudioCaptureEngine {
     }
   }
 
-  private acquireStream(source: AudioSourceMode): Promise<MediaStream> {
-    if (source === 'microphone') {
-      return navigator.mediaDevices.getUserMedia({
+  private async acquireMicrophoneStream(): Promise<MediaStream> {
+    let micStream: MediaStream;
+    try {
+      micStream = await navigator.mediaDevices.getUserMedia({
         audio: {
           echoCancellation: true,
           noiseSuppression: true,
@@ -263,19 +257,78 @@ export class AudioCaptureEngine {
         },
         video: false,
       });
+    } catch (err) {
+      throw normalizeCaptureError(err, 'microphone');
     }
 
-    return navigator.mediaDevices.getDisplayMedia({
-      video: true,
-      audio: {
-        echoCancellation: false,
-        noiseSuppression: false,
-        autoGainControl: false,
-      },
-    });
+    if (micStream.getAudioTracks().length === 0) {
+      this.stopAllTracks(micStream);
+      throw new AudioCaptureError(
+        'MISSING_AUDIO_TRACK',
+        'No active audio track was provided by the selected microphone.'
+      );
+    }
+
+    return micStream;
   }
 
-  private async setupAudioWorklet(audioStream: MediaStream): Promise<void> {
+  private async acquireTabStream(): Promise<{ raw: MediaStream; audioOnly: MediaStream }> {
+    let tabStream: MediaStream;
+    try {
+      tabStream = await navigator.mediaDevices.getDisplayMedia({
+        video: true,
+        audio: {
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
+        },
+      });
+    } catch (err) {
+      throw normalizeCaptureError(err, 'tab');
+    }
+
+    const audioTracks = tabStream.getAudioTracks();
+    if (audioTracks.length === 0) {
+      this.stopAllTracks(tabStream);
+      throw new AudioCaptureError(
+        'MISSING_AUDIO_TRACK',
+        'No audio track was detected in your shared tab. Re-share and make sure "Share tab audio" is checked.'
+      );
+    }
+
+    return { raw: tabStream, audioOnly: new MediaStream(audioTracks) };
+  }
+
+  private async acquireStreams(
+    source: AudioSourceMode
+  ): Promise<{ rawStreams: MediaStream[]; audioStreams: MediaStream[] }> {
+    if (source === 'microphone') {
+      const micStream = await this.acquireMicrophoneStream();
+      return { rawStreams: [micStream], audioStreams: [micStream] };
+    }
+
+    if (source === 'tab') {
+      const tab = await this.acquireTabStream();
+      return { rawStreams: [tab.raw], audioStreams: [tab.audioOnly] };
+    }
+
+    // Combined mode: acquire tab first (fail fast if user omits tab audio), then mic.
+    // If mic acquisition fails, immediately stop already-acquired tab tracks so nothing leaks.
+    const tab = await this.acquireTabStream();
+    try {
+      const micStream = await this.acquireMicrophoneStream();
+      return {
+        rawStreams: [tab.raw, micStream],
+        audioStreams: [tab.audioOnly, micStream],
+      };
+    } catch (err) {
+      this.stopAllTracks(tab.audioOnly);
+      this.stopAllTracks(tab.raw);
+      throw err;
+    }
+  }
+
+  private async setupAudioPipeline(audioStreams: MediaStream[]): Promise<MediaStream> {
     const audioContext = new AudioContext();
     this.audioContext = audioContext;
 
@@ -293,7 +346,6 @@ export class AudioCaptureEngine {
 
     await audioContext.audioWorklet.addModule(this.workletUrl);
 
-    const sourceNode = audioContext.createMediaStreamSource(audioStream);
     const workletNode = new AudioWorkletNode(audioContext, 'pcm-processor', {
       numberOfInputs: 1,
       numberOfOutputs: 1,
@@ -321,13 +373,39 @@ export class AudioCaptureEngine {
       }
     };
 
-    sourceNode.connect(workletNode);
+    this.workletNode = workletNode;
+    this.silentGainNode = silentGainNode;
+
+    if (audioStreams.length === 1) {
+      const sourceNode = audioContext.createMediaStreamSource(audioStreams[0]);
+      sourceNode.connect(workletNode);
+      workletNode.connect(silentGainNode);
+      silentGainNode.connect(audioContext.destination);
+      this.sourceNodes = [sourceNode];
+      return audioStreams[0];
+    }
+
+    // Mix multiple audio streams (e.g. tab + microphone) in one AudioContext
+    const mixerGainNode = audioContext.createGain();
+    mixerGainNode.gain.value = 1;
+    const destinationNode = audioContext.createMediaStreamDestination();
+
+    const sourceNodes: MediaStreamAudioSourceNode[] = [];
+    for (const stream of audioStreams) {
+      const src = audioContext.createMediaStreamSource(stream);
+      src.connect(mixerGainNode);
+      sourceNodes.push(src);
+    }
+
+    mixerGainNode.connect(destinationNode);
+    mixerGainNode.connect(workletNode);
     workletNode.connect(silentGainNode);
     silentGainNode.connect(audioContext.destination);
 
-    this.sourceNode = sourceNode;
-    this.workletNode = workletNode;
-    this.silentGainNode = silentGainNode;
+    this.sourceNodes = sourceNodes;
+    this.mixerGainNode = mixerGainNode;
+    this.destinationNode = destinationNode;
+    return destinationNode.stream;
   }
 
   private setupMediaRecorder(audioStream: MediaStream): void {
@@ -360,17 +438,19 @@ export class AudioCaptureEngine {
     this.mediaRecorder = recorder;
   }
 
-  private attachUnexpectedTrackEndHandlers(rawStream: MediaStream): void {
+  private attachUnexpectedTrackEndHandlers(streams: MediaStream[]): void {
     this.detachTrackHandlers();
-    for (const track of rawStream.getTracks()) {
-      const onEnded = () => {
-        if (this.isTearingDown) return;
-        if (this.status === 'recording' || this.status === 'paused') {
-          void this.finalizeStop('track_ended').catch(() => {});
-        }
-      };
-      track.addEventListener('ended', onEnded);
-      this.trackCleanupFns.push(() => track.removeEventListener('ended', onEnded));
+    for (const stream of streams) {
+      for (const track of stream.getTracks()) {
+        const onEnded = () => {
+          if (this.isTearingDown) return;
+          if (this.status === 'recording' || this.status === 'paused') {
+            void this.finalizeStop('track_ended').catch(() => {});
+          }
+        };
+        track.addEventListener('ended', onEnded);
+        this.trackCleanupFns.push(() => track.removeEventListener('ended', onEnded));
+      }
     }
   }
 
@@ -460,13 +540,27 @@ export class AudioCaptureEngine {
       this.workletNode = null;
     }
 
-    if (this.sourceNode) {
+    for (const src of this.sourceNodes) {
       try {
-        this.sourceNode.disconnect();
+        src.disconnect();
       } catch {
         // ignore
       }
-      this.sourceNode = null;
+    }
+    this.sourceNodes = [];
+
+    if (this.mixerGainNode) {
+      try {
+        this.mixerGainNode.disconnect();
+      } catch {
+        // ignore
+      }
+      this.mixerGainNode = null;
+    }
+
+    if (this.destinationNode) {
+      this.stopAllTracks(this.destinationNode.stream);
+      this.destinationNode = null;
     }
 
     if (this.silentGainNode) {
@@ -487,15 +581,15 @@ export class AudioCaptureEngine {
       this.audioContext = null;
     }
 
-    if (this.audioStream) {
-      this.stopAllTracks(this.audioStream);
-      this.audioStream = null;
+    for (const stream of this.audioStreams) {
+      this.stopAllTracks(stream);
     }
+    this.audioStreams = [];
 
-    if (this.rawStream) {
-      this.stopAllTracks(this.rawStream);
-      this.rawStream = null;
+    for (const stream of this.rawStreams) {
+      this.stopAllTracks(stream);
     }
+    this.rawStreams = [];
 
     this.mediaRecorder = null;
   }

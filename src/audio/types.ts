@@ -1,4 +1,4 @@
-export type AudioSourceMode = 'microphone' | 'tab';
+export type AudioSourceMode = 'microphone' | 'tab' | 'combined';
 
 export type CaptureStatus =
   | 'idle'

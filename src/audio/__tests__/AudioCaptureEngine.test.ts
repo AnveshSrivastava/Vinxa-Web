@@ -111,6 +111,13 @@ class FakeAudioContext {
     return { gain: { value: 1 }, connect: vi.fn(), disconnect: vi.fn() };
   }
 
+  createMediaStreamDestination() {
+    return {
+      stream: new FakeMediaStream([new FakeMediaStreamTrack('audio')]),
+      disconnect: vi.fn(),
+    };
+  }
+
   async close() {
     this.closed = true;
     this.state = 'closed';
@@ -274,5 +281,126 @@ describe('AudioCaptureEngine', () => {
     expect(audioTrack.stopped).toBe(true);
     expect(videoTrack.stopped).toBe(true);
     expect(engine.getStatus()).toBe('stopped');
+  });
+
+  it('combined mode mixes tab and mic streams, pauses/resumes, and stops all tracks on stop', async () => {
+    const tabVideo = new FakeMediaStreamTrack('video');
+    const tabAudio = new FakeMediaStreamTrack('audio');
+    const micAudio = new FakeMediaStreamTrack('audio');
+    const tabStream = new FakeMediaStream([tabVideo, tabAudio]);
+    const micStream = new FakeMediaStream([micAudio]);
+
+    const getDisplayMedia = vi.fn(async () => tabStream);
+    const getUserMedia = vi.fn(async () => micStream);
+    vi.stubGlobal('navigator', { mediaDevices: { getDisplayMedia, getUserMedia } });
+
+    const pcmChunks: number[] = [];
+    const engine = new AudioCaptureEngine(
+      { onPcmChunk: (buf) => pcmChunks.push(buf.byteLength) },
+      { now: () => fakeNow }
+    );
+
+    await engine.start('combined');
+    expect(getDisplayMedia).toHaveBeenCalledTimes(1);
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+    expect(engine.getStatus()).toBe('recording');
+
+    lastWorkletPort?.onmessage?.({
+      data: { type: 'pcm', buffer: new ArrayBuffer(3200), rms: 0.25 },
+    });
+    expect(pcmChunks).toEqual([3200]);
+
+    engine.pause();
+    fakeNow = 14_000;
+    lastWorkletPort?.onmessage?.({
+      data: { type: 'pcm', buffer: new ArrayBuffer(3200), rms: 0.25 },
+    });
+    expect(pcmChunks).toHaveLength(1);
+
+    engine.resume();
+    fakeNow = 16_500;
+    const result = await engine.stop();
+
+    expect(result.source).toBe('combined');
+    expect(result.durationMs).toBe(2_500);
+    expect(result.sizeBytes).toBeGreaterThan(0);
+    expect(tabVideo.stopped).toBe(true);
+    expect(tabAudio.stopped).toBe(true);
+    expect(micAudio.stopped).toBe(true);
+    expect(engine.getStatus()).toBe('stopped');
+  });
+
+  it('combined mode rejects missing tab audio immediately without requesting microphone', async () => {
+    const tabVideo = new FakeMediaStreamTrack('video');
+    const getDisplayMedia = vi.fn(async () => new FakeMediaStream([tabVideo]));
+    const getUserMedia = vi.fn();
+    vi.stubGlobal('navigator', { mediaDevices: { getDisplayMedia, getUserMedia } });
+
+    const engine = new AudioCaptureEngine();
+    await expect(engine.start('combined')).rejects.toMatchObject({
+      code: 'MISSING_AUDIO_TRACK',
+    });
+
+    expect(tabVideo.stopped).toBe(true);
+    expect(getUserMedia).not.toHaveBeenCalled();
+    expect(engine.getStatus()).toBe('error');
+  });
+
+  it('combined mode stops already-acquired tab tracks if microphone permission fails', async () => {
+    const tabVideo = new FakeMediaStreamTrack('video');
+    const tabAudio = new FakeMediaStreamTrack('audio');
+    const denied = Object.assign(new Error('Mic denied'), { name: 'NotAllowedError' });
+
+    vi.stubGlobal('navigator', {
+      mediaDevices: {
+        getDisplayMedia: vi.fn(async () => new FakeMediaStream([tabVideo, tabAudio])),
+        getUserMedia: vi.fn(async () => {
+          throw denied;
+        }),
+      },
+    });
+
+    const engine = new AudioCaptureEngine();
+    await expect(engine.start('combined')).rejects.toMatchObject({
+      code: 'PERMISSION_DENIED',
+    });
+
+    expect(tabVideo.stopped).toBe(true);
+    expect(tabAudio.stopped).toBe(true);
+    expect(engine.getStatus()).toBe('error');
+  });
+
+  it('combined mode finalizes recording cleanly when either mic or tab track ends externally', async () => {
+    const tabVideo = new FakeMediaStreamTrack('video');
+    const tabAudio = new FakeMediaStreamTrack('audio');
+    const micAudio = new FakeMediaStreamTrack('audio');
+
+    vi.stubGlobal('navigator', {
+      mediaDevices: {
+        getDisplayMedia: vi.fn(async () => new FakeMediaStream([tabVideo, tabAudio])),
+        getUserMedia: vi.fn(async () => new FakeMediaStream([micAudio])),
+      },
+    });
+
+    let stoppedResult: RecordedAudioResult | null = null;
+    const engine = new AudioCaptureEngine(
+      { onStopped: (res) => (stoppedResult = res) },
+      { now: () => fakeNow }
+    );
+
+    await engine.start('combined');
+    fakeNow = 12_000;
+    micAudio.dispatchEnded();
+
+    await vi.waitFor(() => {
+      expect(stoppedResult).not.toBeNull();
+    });
+
+    expect(stoppedResult!.source).toBe('combined');
+    expect(stoppedResult!.stoppedReason).toBe('track_ended');
+    expect(stoppedResult!.durationMs).toBe(2_000);
+    expect(tabVideo.stopped).toBe(true);
+    expect(tabAudio.stopped).toBe(true);
+    expect(micAudio.stopped).toBe(true);
   });
 });
