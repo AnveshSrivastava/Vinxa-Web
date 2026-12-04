@@ -7,6 +7,7 @@ import {
   type ServerWsMessage,
 } from '../../shared/protocol.js';
 import type { LiveSessionFactory, LiveTranscriptionSession } from '../gemini/GeminiLiveService.js';
+import type { MeetingStore } from '../store/MeetingStore.js';
 import { LiveTranscriptAssembler } from '../transcription/LiveTranscriptAssembler.js';
 
 const WS_PATH_REGEX = /^\/ws\/transcribe\/([A-Za-z0-9_-]{1,128})$/;
@@ -14,6 +15,7 @@ const MAX_PRECONNECT_CHUNKS = 30;
 
 export interface TranscribeGatewayOptions {
   sessionFactory: LiveSessionFactory | null;
+  meetingStore?: MeetingStore;
   stopDrainMs?: number;
 }
 
@@ -99,6 +101,9 @@ export function attachTranscribeGateway(
           onFinal: (text) => {
             const committed = assembler.onFinal(text);
             if (committed) {
+              if (options.meetingStore) {
+                void options.meetingStore.upsertLiveSegment(meetingId, committed.segment);
+              }
               sendJson(ws, {
                 type: 'final',
                 segment: committed.segment,

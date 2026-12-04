@@ -1,8 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { Mic, Monitor, Pause, Play, Square, AlertCircle } from 'lucide-react';
+import { Mic, Monitor, Pause, Play, Square, AlertCircle, RotateCw } from 'lucide-react';
 import { AudioCaptureEngine } from '../audio/AudioCaptureEngine';
 import type { AudioSourceMode, CaptureStatus, RecordedAudioResult } from '../audio/types';
-import type { LiveConnectionState, LiveTranscriptSegment } from '../shared/protocol';
+import type {
+  LiveConnectionState,
+  LiveTranscriptSegment,
+  MeetingDto,
+} from '../shared/protocol';
 import { LiveTranscriptionClient } from '../transcription/LiveTranscriptionClient';
 
 function formatDuration(ms: number): string {
@@ -15,6 +19,7 @@ function formatDuration(ms: number): string {
 export function App() {
   const engineRef = useRef<AudioCaptureEngine | null>(null);
   const liveClientRef = useRef<LiveTranscriptionClient | null>(null);
+  const activeMeetingIdRef = useRef<string | null>(null);
 
   const [source, setSource] = useState<AudioSourceMode>('microphone');
   const [status, setStatus] = useState<CaptureStatus>('idle');
@@ -33,6 +38,9 @@ export function App() {
   const [liveDetail, setLiveDetail] = useState<string | null>(null);
   const [segments, setSegments] = useState<LiveTranscriptSegment[]>([]);
   const [interimText, setInterimText] = useState('');
+
+  const [meeting, setMeeting] = useState<MeetingDto | null>(null);
+  const [isEnriching, setIsEnriching] = useState(false);
 
   useEffect(() => {
     if (!recorded) {
@@ -69,6 +77,59 @@ export function App() {
     status === 'paused' ||
     status === 'stopping';
 
+  async function uploadAndEnrich(meetingId: string, result: RecordedAudioResult) {
+    setIsEnriching(true);
+    try {
+      const form = new FormData();
+      form.append('audio', result.blob, `recording-${meetingId}.webm`);
+      form.append('durationMs', String(result.durationMs));
+      form.append('endedAt', String(Date.now()));
+
+      const res = await fetch(`/api/meetings/${encodeURIComponent(meetingId)}/audio`, {
+        method: 'POST',
+        body: form,
+      });
+      const data = (await res.json()) as MeetingDto & { error?: string; meeting?: MeetingDto };
+
+      if (!res.ok) {
+        if (data.meeting) setMeeting(data.meeting);
+        setNoticeMsg(
+          `Batch enrichment failed: ${data.error ?? 'Unknown error'}. Live transcript (if any) and audio were retained for retry.`
+        );
+      } else {
+        setMeeting(data);
+      }
+    } catch (err) {
+      setNoticeMsg(
+        `Upload/enrichment request failed: ${err instanceof Error ? err.message : String(err)}`
+      );
+    } finally {
+      setIsEnriching(false);
+    }
+  }
+
+  async function handleRetryEnrichment() {
+    if (!meeting) return;
+    setIsEnriching(true);
+    setNoticeMsg(null);
+    try {
+      const res = await fetch(`/api/meetings/${encodeURIComponent(meeting.id)}/retry`, {
+        method: 'POST',
+      });
+      const data = (await res.json()) as MeetingDto & { error?: string; meeting?: MeetingDto };
+      if (!res.ok) {
+        if (data.meeting) setMeeting(data.meeting);
+        setNoticeMsg(`Retry failed: ${data.error ?? 'Unknown error'}`);
+      } else {
+        setMeeting(data);
+      }
+    } catch (err) {
+      setNoticeMsg(`Retry request failed: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setIsEnriching(false);
+    }
+  }
+
   async function handleStart() {
     setErrorMsg(null);
     setNoticeMsg(null);
@@ -79,11 +140,31 @@ export function App() {
     setSegments([]);
     setInterimText('');
     setLiveDetail(null);
+    setMeeting(null);
 
     liveClientRef.current?.dispose();
     await engineRef.current?.dispose();
 
-    const meetingId = crypto.randomUUID();
+    let meetingId: string;
+    try {
+      const res = await fetch('/api/meetings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: 'Phase 4 Test Meeting', source }),
+      });
+      if (!res.ok) {
+        throw new Error(`Failed to initialize meeting (${res.status})`);
+      }
+      const created = (await res.json()) as MeetingDto;
+      meetingId = created.id;
+      setMeeting(created);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to create meeting session');
+      return;
+    }
+
+    activeMeetingIdRef.current = meetingId;
+
     const liveClient = new LiveTranscriptionClient(meetingId, {
       onStateChange: (next, detail) => {
         setLiveState(next);
@@ -120,6 +201,10 @@ export function App() {
         liveClient.stop();
         if (result.stoppedReason === 'track_ended') {
           setNoticeMsg('Audio source stopped externally (e.g., "Stop sharing"). Recording was preserved cleanly.');
+        }
+        const id = activeMeetingIdRef.current;
+        if (id && result.sizeBytes >= 100) {
+          void uploadAndEnrich(id, result);
         }
       },
     });
@@ -162,9 +247,9 @@ export function App() {
   return (
     <main className="container">
       <section className="card">
-        <h1>Vinxa Web — Phase 3 Real-Time Transcription Verification</h1>
+        <h1>Vinxa Web — Phase 4 Transcription Enrichment Verification</h1>
         <p className="muted">
-          Captures Microphone or Browser Tab audio, preserves original audio locally, and streams 16kHz PCM over WebSocket to Gemini Live.
+          Captures audio, streams live transcription, uploads recorded audio on stop, and enriches finalized speaker-attributed segments via <code>gemini-3.5-transcribe</code>.
         </p>
       </section>
 
@@ -173,7 +258,7 @@ export function App() {
           <button
             type="button"
             className={source === 'microphone' ? 'active' : ''}
-            disabled={isActive}
+            disabled={isActive || isEnriching}
             onClick={() => setSource('microphone')}
           >
             <Mic size={16} /> Microphone
@@ -181,7 +266,7 @@ export function App() {
           <button
             type="button"
             className={source === 'tab' ? 'active' : ''}
-            disabled={isActive}
+            disabled={isActive || isEnriching}
             onClick={() => setSource('tab')}
           >
             <Monitor size={16} /> Browser Tab
@@ -192,7 +277,7 @@ export function App() {
           <button
             type="button"
             className="primary"
-            disabled={isActive}
+            disabled={isActive || isEnriching}
             onClick={() => void handleStart()}
           >
             <Play size={16} /> Start Capture
@@ -220,7 +305,7 @@ export function App() {
         <div className="stats">
           <div className="stat">
             <strong>Status</strong>
-            <span>{status}</span>
+            <span>{isEnriching ? 'enriching' : status}</span>
           </div>
           <div className="stat">
             <strong>Active Duration</strong>
@@ -243,7 +328,7 @@ export function App() {
 
       <section className="card">
         <div className="row" style={{ justifyContent: 'space-between' }}>
-          <h2 style={{ margin: 0, fontSize: 16 }}>Live Transcript</h2>
+          <h2 style={{ margin: 0, fontSize: 16 }}>Live Transcript (Stage 1)</h2>
           <span className={`badge ${liveState}`}>WS: {liveState}</span>
         </div>
         {liveState === 'degraded' && (
@@ -287,6 +372,53 @@ export function App() {
         </div>
       )}
 
+      {meeting && (isEnriching || meeting.status === 'completed' || meeting.status === 'partial' || meeting.status === 'failed') && (
+        <section className="card">
+          <div className="row" style={{ justifyContent: 'space-between' }}>
+            <h2 style={{ margin: 0, fontSize: 16 }}>
+              Final Enriched Transcript (Stage 2) — {meeting.status}
+            </h2>
+            {meeting.canRetry && (
+              <button
+                type="button"
+                disabled={isEnriching}
+                onClick={() => void handleRetryEnrichment()}
+              >
+                <RotateCw size={15} /> Retry Enrichment
+              </button>
+            )}
+          </div>
+          {isEnriching && <p className="muted">Uploading and processing audio with Gemini batch transcription...</p>}
+          {!isEnriching && meeting.processingError && (
+            <p className="muted" style={{ color: '#991b1b', marginTop: 6 }}>
+              Error: {meeting.processingError} (Retry count: {meeting.retryCount})
+            </p>
+          )}
+          {meeting.audioDeletedAt && (
+            <p className="muted" style={{ marginTop: 4 }}>
+              Temporary audio cleaned up automatically after processing.
+            </p>
+          )}
+          <div className="transcript-box">
+            {meeting.transcript.length === 0 && (
+              <p className="muted">No finalized segments available yet.</p>
+            )}
+            {meeting.transcript.map((seg) => (
+              <div key={`${seg.stage}-${seg.id}`} className="transcript-line">
+                <span className="transcript-ts">
+                  [{formatDuration(seg.startMs)}–{formatDuration(seg.endMs)}] {seg.id}
+                </span>
+                <span className={`speaker-pill ${seg.speakerUncertain ? 'uncertain' : ''}`}>
+                  {seg.speakerLabel ?? 'Unassigned'}
+                  {seg.stage === 'live' ? ' (live fallback)' : seg.speakerUncertain ? ' (uncertain)' : ''}
+                </span>
+                <span>{seg.text}</span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       {recorded && playbackUrl && (
         <section className="card">
           <h2 style={{ margin: '0 0 8px', fontSize: 16 }}>Preserved Recording Output</h2>
@@ -298,11 +430,6 @@ export function App() {
             <strong>{recorded.stoppedReason}</strong>
           </p>
           <audio controls src={playbackUrl} />
-          <div className="row" style={{ marginTop: 10 }}>
-            <a href={playbackUrl} download={`vinxa-test-${recorded.source}.webm`}>
-              Download Recording
-            </a>
-          </div>
         </section>
       )}
     </main>

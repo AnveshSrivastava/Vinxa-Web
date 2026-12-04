@@ -1,3 +1,19 @@
+export type AudioSourceMode = 'microphone' | 'tab';
+
+export type MeetingStatus =
+  | 'recording'
+  | 'processing'
+  | 'completed'
+  | 'partial'
+  | 'failed';
+
+export type ProcessingStage =
+  | 'uploading'
+  | 'batch_transcribing'
+  | 'generating_insights'
+  | 'done'
+  | null;
+
 export interface LiveTranscriptSegment {
   id: string;
   seqIndex: number;
@@ -5,6 +21,43 @@ export interface LiveTranscriptSegment {
   endMs: number;
   text: string;
   isFinal: true;
+}
+
+export interface Speaker {
+  id: string;
+  label: string;
+  uncertain: boolean;
+}
+
+export interface TranscriptSegment {
+  id: string;
+  seqIndex: number;
+  startMs: number;
+  endMs: number;
+  text: string;
+  speakerId: string | null;
+  speakerLabel?: string;
+  speakerUncertain: boolean;
+  stage: 'live' | 'final';
+  isFinal: boolean;
+}
+
+export interface MeetingDto {
+  id: string;
+  title: string;
+  source: AudioSourceMode;
+  status: MeetingStatus;
+  processingStage: ProcessingStage;
+  processingError: string | null;
+  retryCount: number;
+  startedAt: number;
+  endedAt: number | null;
+  durationMs: number;
+  audioDeletedAt: number | null;
+  canRetry: boolean;
+  speakers: Speaker[];
+  transcript: TranscriptSegment[];
+  liveFallbackSegments: TranscriptSegment[];
 }
 
 export type LiveConnectionState =

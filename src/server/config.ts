@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import path from 'node:path';
 
 export type LiveTranscriptionMode = 'VERBATIM' | 'SMART';
 
@@ -7,6 +8,8 @@ export interface ServerConfig {
   geminiApiKey: string | null;
   geminiLiveModel: string;
   geminiLiveMode: LiveTranscriptionMode;
+  geminiBatchModel: string;
+  tempAudioDir: string;
 }
 
 export function loadServerConfig(): ServerConfig {
@@ -21,5 +24,7 @@ export function loadServerConfig(): ServerConfig {
     geminiApiKey: process.env.GEMINI_API_KEY?.trim() || null,
     geminiLiveModel: process.env.GEMINI_LIVE_MODEL?.trim() || 'gemini-3.5-transcribe-live',
     geminiLiveMode,
+    geminiBatchModel: process.env.GEMINI_BATCH_MODEL?.trim() || 'gemini-3.5-transcribe',
+    tempAudioDir: path.resolve(process.env.TEMP_AUDIO_DIR?.trim() || 'storage/temp'),
   };
 }

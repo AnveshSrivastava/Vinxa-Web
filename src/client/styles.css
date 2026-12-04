@@ -203,3 +203,19 @@ audio {
   color: #475569;
   font-style: italic;
 }
+
+.speaker-pill {
+  display: inline-block;
+  padding: 1px 7px;
+  margin-right: 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  background: #e0e7ff;
+  color: #1e40af;
+}
+
+.speaker-pill.uncertain {
+  background: #fef3c7;
+  color: #92400e;
+}
