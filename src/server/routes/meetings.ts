@@ -8,6 +8,7 @@ import {
   BatchTranscriptionError,
   type BatchTranscriptionService,
 } from '../gemini/GeminiBatchTranscriptionService.js';
+import type { IntelligenceService } from '../gemini/GeminiIntelligenceService.js';
 import { toMeetingDto, type MeetingStore } from '../store/MeetingStore.js';
 import { reconcileBatchTranscription } from '../transcription/TranscriptReconciler.js';
 
@@ -28,6 +29,7 @@ async function safeUnlink(filePath: string | null | undefined): Promise<void> {
 export function createMeetingsRouter(options: {
   store: MeetingStore;
   batchService: BatchTranscriptionService | null;
+  intelligenceService: IntelligenceService | null;
   tempAudioDir: string;
 }): Router {
   fs.mkdirSync(options.tempAudioDir, { recursive: true });
@@ -86,6 +88,59 @@ export function createMeetingsRouter(options: {
     res.json(toMeetingDto(updated));
   });
 
+  async function runIntelligence(meetingId: string) {
+    const meeting = await options.store.getMeeting(meetingId);
+    if (!meeting) {
+      return { ok: false as const, status: 404, error: 'Meeting not found.', meeting: null };
+    }
+
+    const activeSegments =
+      meeting.finalSegments.length > 0 ? meeting.finalSegments : meeting.liveSegments;
+    if (activeSegments.length === 0) {
+      return {
+        ok: false as const,
+        status: 400,
+        error: 'No transcript segments available to analyze.',
+        meeting: toMeetingDto(meeting),
+      };
+    }
+
+    if (!options.intelligenceService) {
+      const updated = await options.store.markIntelligenceFailed(
+        meetingId,
+        'Meeting intelligence service is not configured.'
+      );
+      return {
+        ok: false as const,
+        status: 503,
+        error: 'Meeting intelligence service unavailable.',
+        meeting: updated ? toMeetingDto(updated) : null,
+      };
+    }
+
+    await options.store.markProcessingStarted(meetingId, { stage: 'generating_insights' });
+
+    try {
+      const notes = await options.intelligenceService.generateNotes(activeSegments);
+      const saved = await options.store.saveInsights(meetingId, notes);
+      return {
+        ok: true as const,
+        status: 200,
+        meeting: saved ? toMeetingDto(saved) : null,
+      };
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Failed to generate meeting intelligence.';
+      const partial = await options.store.markIntelligenceFailed(meetingId, message);
+      return {
+        ok: false as const,
+        status: 502,
+        error: message,
+        meeting: partial ? toMeetingDto(partial) : null,
+      };
+    }
+  }
+
   async function runEnrichment(meetingId: string, audioPath: string, mimeType: string) {
     if (!options.batchService) {
       const updated = await options.store.markEnrichmentFailed(meetingId, {
@@ -105,8 +160,6 @@ export function createMeetingsRouter(options: {
       const reconciled = reconcileBatchTranscription(meetingId, rawParts);
 
       if (reconciled.segments.length === 0) {
-        // Delete temp audio only if audio had no detectable speech and wasn't a transient API failure;
-        // retain if live fallback didn't exist? Keep behavior predictable: mark failed, delete empty/silent file if EMPTY_AUDIO.
         const updated = await options.store.markEnrichmentFailed(meetingId, {
           errorMessage: 'Batch transcription detected no audible speech in the recording.',
           retainAudioPath: audioPath,
@@ -121,16 +174,21 @@ export function createMeetingsRouter(options: {
 
       // Delete temporary audio file once Stage 2 succeeds
       await safeUnlink(audioPath);
-      const completed = await options.store.applyBatchEnrichment(meetingId, {
+      const enriched = await options.store.applyBatchEnrichment(meetingId, {
         speakers: reconciled.speakers,
         finalSegments: reconciled.segments,
         audioDeletedAt: Date.now(),
       });
 
+      // Automatically trigger Stage 3 intelligence when configured
+      if (options.intelligenceService) {
+        return await runIntelligence(meetingId);
+      }
+
       return {
         ok: true as const,
         status: 200,
-        meeting: completed ? toMeetingDto(completed) : null,
+        meeting: enriched ? toMeetingDto(enriched) : null,
       };
     } catch (err) {
       const message =
@@ -234,6 +292,15 @@ export function createMeetingsRouter(options: {
       meeting.audioPath,
       meeting.audioMimeType || 'audio/webm'
     );
+    if (result.ok) {
+      res.status(200).json(result.meeting);
+    } else {
+      res.status(result.status).json({ error: result.error, meeting: result.meeting });
+    }
+  });
+
+  router.post('/:id/analyze', async (req, res) => {
+    const result = await runIntelligence(req.params.id);
     if (result.ok) {
       res.status(200).json(result.meeting);
     } else {

@@ -3,6 +3,7 @@ import type {
   AudioSourceMode,
   LiveTranscriptSegment,
   MeetingDto,
+  MeetingNotes,
   MeetingStatus,
   ProcessingStage,
   Speaker,
@@ -26,6 +27,7 @@ export interface MeetingRecordInternal {
   speakers: Speaker[];
   liveSegments: TranscriptSegment[];
   finalSegments: TranscriptSegment[];
+  notes: MeetingNotes | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -47,9 +49,15 @@ export function toMeetingDto(record: MeetingRecordInternal): MeetingDto {
     durationMs: record.durationMs,
     audioDeletedAt: record.audioDeletedAt,
     canRetry: Boolean(record.audioPath && (record.status === 'partial' || record.status === 'failed')),
+    canAnalyze: Boolean(
+      activeTranscript.length > 0 &&
+        record.status !== 'recording' &&
+        record.status !== 'processing'
+    ),
     speakers: record.speakers,
     transcript: activeTranscript,
     liveFallbackSegments: record.liveSegments,
+    notes: record.notes,
   };
 }
 
@@ -88,6 +96,11 @@ export interface MeetingStore {
       retainAudioPath: string | null;
     }
   ): Promise<MeetingRecordInternal | null>;
+  saveInsights(meetingId: string, notes: MeetingNotes): Promise<MeetingRecordInternal | null>;
+  markIntelligenceFailed(
+    meetingId: string,
+    errorMessage: string
+  ): Promise<MeetingRecordInternal | null>;
   incrementRetry(meetingId: string): Promise<MeetingRecordInternal | null>;
 }
 
@@ -119,6 +132,7 @@ export class InMemoryMeetingStore implements MeetingStore {
       speakers: [],
       liveSegments: [],
       finalSegments: [],
+      notes: null,
       createdAt: now,
       updatedAt: now,
     };
@@ -232,6 +246,33 @@ export class InMemoryMeetingStore implements MeetingStore {
     rec.status = rec.liveSegments.length > 0 ? 'partial' : 'failed';
     rec.processingError = params.errorMessage;
     rec.audioPath = params.retainAudioPath;
+    rec.updatedAt = Date.now();
+    return structuredClone(rec);
+  }
+
+  async saveInsights(meetingId: string, notes: MeetingNotes): Promise<MeetingRecordInternal | null> {
+    const rec = this.records.get(meetingId);
+    if (!rec) return null;
+
+    rec.notes = notes;
+    rec.status = rec.finalSegments.length > 0 ? 'completed' : 'partial';
+    rec.processingStage = 'done';
+    rec.processingError = null;
+    rec.updatedAt = Date.now();
+    return structuredClone(rec);
+  }
+
+  async markIntelligenceFailed(
+    meetingId: string,
+    errorMessage: string
+  ): Promise<MeetingRecordInternal | null> {
+    const rec = this.records.get(meetingId);
+    if (!rec) return null;
+
+    rec.status =
+      rec.finalSegments.length > 0 || rec.liveSegments.length > 0 ? 'partial' : 'failed';
+    rec.processingStage = 'generating_insights';
+    rec.processingError = errorMessage;
     rec.updatedAt = Date.now();
     return structuredClone(rec);
   }

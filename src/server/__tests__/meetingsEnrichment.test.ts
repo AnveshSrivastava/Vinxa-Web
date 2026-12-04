@@ -50,6 +50,7 @@ describe('meetings audio upload, fallback, retry & temp audio cleanup', () => {
     const srv = createVinxaServer({
       config: { ...loadServerConfig(), tempAudioDir: tempDir },
       batchService,
+      intelligenceService: null,
       sessionFactory: null,
     });
     closeServer = srv.close;

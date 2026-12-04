@@ -219,3 +219,45 @@ audio {
   background: #fef3c7;
   color: #92400e;
 }
+
+.notes-section {
+  margin-top: 12px;
+}
+
+.notes-section h3 {
+  margin: 0 0 6px;
+  font-size: 14px;
+  color: #334155;
+}
+
+.notes-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 14px;
+}
+
+.evidence-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  background: #e2e8f0;
+  color: #1e293b;
+}
+
+.badge.verified {
+  background: #dcfce7;
+  border-color: #86efac;
+  color: #166534;
+}
+
+.badge.unverified {
+  background: #fee2e2;
+  border-color: #fca5a5;
+  color: #991b1b;
+}

@@ -2,6 +2,7 @@ import 'dotenv/config';
 import path from 'node:path';
 
 export type LiveTranscriptionMode = 'VERBATIM' | 'SMART';
+export type IntelligenceThinkingMode = 'MINIMAL' | 'LOW' | 'MEDIUM';
 
 export interface ServerConfig {
   port: number;
@@ -9,6 +10,8 @@ export interface ServerConfig {
   geminiLiveModel: string;
   geminiLiveMode: LiveTranscriptionMode;
   geminiBatchModel: string;
+  geminiIntelligenceModel: string;
+  geminiIntelligenceThinking: IntelligenceThinkingMode;
   tempAudioDir: string;
 }
 
@@ -19,12 +22,18 @@ export function loadServerConfig(): ServerConfig {
   const rawMode = process.env.GEMINI_LIVE_MODE?.trim().toUpperCase();
   const geminiLiveMode: LiveTranscriptionMode = rawMode === 'SMART' ? 'SMART' : 'VERBATIM';
 
+  const rawThinking = process.env.GEMINI_INTELLIGENCE_THINKING?.trim().toUpperCase();
+  const geminiIntelligenceThinking: IntelligenceThinkingMode =
+    rawThinking === 'MINIMAL' || rawThinking === 'MEDIUM' ? rawThinking : 'LOW';
+
   return {
     port,
     geminiApiKey: process.env.GEMINI_API_KEY?.trim() || null,
     geminiLiveModel: process.env.GEMINI_LIVE_MODEL?.trim() || 'gemini-3.5-transcribe-live',
     geminiLiveMode,
     geminiBatchModel: process.env.GEMINI_BATCH_MODEL?.trim() || 'gemini-3.5-transcribe',
+    geminiIntelligenceModel: process.env.GEMINI_INTELLIGENCE_MODEL?.trim() || 'gemini-3.5-flash',
+    geminiIntelligenceThinking,
     tempAudioDir: path.resolve(process.env.TEMP_AUDIO_DIR?.trim() || 'storage/temp'),
   };
 }

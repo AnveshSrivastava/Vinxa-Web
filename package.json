@@ -17,7 +17,8 @@
     "validate:structured": "tsx src/validation/verify-structured.ts",
     "validate:errors": "tsx src/validation/verify-errors.ts",
     "validate:ws-relay": "tsx src/validation/verify-ws-relay.ts",
-    "validate:enrichment": "tsx src/validation/verify-enrichment.ts"
+    "validate:enrichment": "tsx src/validation/verify-enrichment.ts",
+    "validate:intelligence": "tsx src/validation/verify-intelligence.ts"
   },
   "dependencies": {
     "@google/genai": "latest",

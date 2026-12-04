@@ -42,6 +42,41 @@ export interface TranscriptSegment {
   isFinal: boolean;
 }
 
+export interface MeetingDecision {
+  id: string;
+  title: string;
+  description: string;
+  evidenceSegmentIds: string[];
+  verified: boolean;
+}
+
+export interface MeetingActionItem {
+  id: string;
+  task: string;
+  assignee: string | null;
+  deadline: string | null;
+  evidenceSegmentIds: string[];
+  status: 'pending' | 'completed';
+  verified: boolean;
+}
+
+export interface UnresolvedIssue {
+  id: string;
+  issue: string;
+  evidenceSegmentIds: string[];
+  verified: boolean;
+}
+
+export interface MeetingNotes {
+  summary: string;
+  keyPoints: string[];
+  decisions: MeetingDecision[];
+  actionItems: MeetingActionItem[];
+  unresolvedIssues: UnresolvedIssue[];
+  modelUsed: string;
+  generatedAt: number;
+}
+
 export interface MeetingDto {
   id: string;
   title: string;
@@ -55,9 +90,11 @@ export interface MeetingDto {
   durationMs: number;
   audioDeletedAt: number | null;
   canRetry: boolean;
+  canAnalyze: boolean;
   speakers: Speaker[];
   transcript: TranscriptSegment[];
   liveFallbackSegments: TranscriptSegment[];
+  notes: MeetingNotes | null;
 }
 
 export type LiveConnectionState =

@@ -7,6 +7,11 @@ import {
   type BatchTranscriptionService,
 } from './gemini/GeminiBatchTranscriptionService.js';
 import {
+  createGeminiIntelligenceClient,
+  createIntelligenceService,
+  type IntelligenceService,
+} from './gemini/GeminiIntelligenceService.js';
+import {
   createGeminiLiveSessionFactory,
   type LiveSessionFactory,
 } from './gemini/GeminiLiveService.js';
@@ -19,6 +24,7 @@ export interface AppServerOptions {
   store?: MeetingStore;
   sessionFactory?: LiveSessionFactory | null;
   batchService?: BatchTranscriptionService | null;
+  intelligenceService?: IntelligenceService | null;
   stopDrainMs?: number;
 }
 
@@ -26,6 +32,7 @@ export function createExpressApp(options: {
   config: ServerConfig;
   store: MeetingStore;
   batchService: BatchTranscriptionService | null;
+  intelligenceService: IntelligenceService | null;
 }): Express {
   const app = express();
   app.use(express.json({ limit: '1mb' }));
@@ -37,6 +44,7 @@ export function createExpressApp(options: {
       liveModel: options.config.geminiLiveModel,
       liveMode: options.config.geminiLiveMode,
       batchModel: options.config.geminiBatchModel,
+      intelligenceModel: options.config.geminiIntelligenceModel,
     });
   });
 
@@ -45,6 +53,7 @@ export function createExpressApp(options: {
     createMeetingsRouter({
       store: options.store,
       batchService: options.batchService,
+      intelligenceService: options.intelligenceService,
       tempAudioDir: options.config.tempAudioDir,
     })
   );
@@ -79,7 +88,20 @@ export function createVinxaServer(options: AppServerOptions = {}) {
           })
         : null;
 
-  const app = createExpressApp({ config, store, batchService });
+  const intelligenceService =
+    options.intelligenceService !== undefined
+      ? options.intelligenceService
+      : config.geminiApiKey
+        ? createIntelligenceService({
+            client: createGeminiIntelligenceClient({
+              apiKey: config.geminiApiKey,
+              model: config.geminiIntelligenceModel,
+              thinkingLevel: config.geminiIntelligenceThinking,
+            }),
+          })
+        : null;
+
+  const app = createExpressApp({ config, store, batchService, intelligenceService });
   const httpServer = http.createServer(app);
 
   const wss = attachTranscribeGateway(httpServer, {

@@ -41,6 +41,7 @@ export function App() {
 
   const [meeting, setMeeting] = useState<MeetingDto | null>(null);
   const [isEnriching, setIsEnriching] = useState(false);
+  const [isAnalyzing, setIsAnalyzing] = useState(false);
 
   useEffect(() => {
     if (!recorded) {
@@ -63,6 +64,19 @@ export function App() {
     }, 200);
     return () => window.clearInterval(timer);
   }, [status]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const initialId = params.get('meetingId');
+    if (!initialId) return;
+    void fetch(`/api/meetings/${encodeURIComponent(initialId)}`)
+      .then(async (r) => {
+        if (!r.ok) return;
+        const data = (await r.json()) as MeetingDto;
+        setMeeting(data);
+      })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -127,6 +141,28 @@ export function App() {
       setNoticeMsg(`Retry request failed: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setIsEnriching(false);
+    }
+  }
+
+  async function handleReanalyze() {
+    if (!meeting) return;
+    setIsAnalyzing(true);
+    setNoticeMsg(null);
+    try {
+      const res = await fetch(`/api/meetings/${encodeURIComponent(meeting.id)}/analyze`, {
+        method: 'POST',
+      });
+      const data = (await res.json()) as MeetingDto & { error?: string; meeting?: MeetingDto };
+      if (!res.ok) {
+        if (data.meeting) setMeeting(data.meeting);
+        setNoticeMsg(`Analysis failed: ${data.error ?? 'Unknown error'}`);
+      } else {
+        setMeeting(data);
+      }
+    } catch (err) {
+      setNoticeMsg(`Analysis request failed: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setIsAnalyzing(false);
     }
   }
 
@@ -247,9 +283,9 @@ export function App() {
   return (
     <main className="container">
       <section className="card">
-        <h1>Vinxa Web — Phase 4 Transcription Enrichment Verification</h1>
+        <h1>Vinxa Web — Phase 5 Meeting Intelligence Verification</h1>
         <p className="muted">
-          Captures audio, streams live transcription, uploads recorded audio on stop, and enriches finalized speaker-attributed segments via <code>gemini-3.5-transcribe</code>.
+          Captures audio, streams live transcription, runs speaker-aware batch transcription, and generates evidence-linked meeting intelligence.
         </p>
       </section>
 
@@ -416,6 +452,111 @@ export function App() {
               </div>
             ))}
           </div>
+        </section>
+      )}
+
+      {meeting && (meeting.notes || meeting.canAnalyze) && (
+        <section className="card">
+          <div className="row" style={{ justifyContent: 'space-between' }}>
+            <h2 style={{ margin: 0, fontSize: 16 }}>Meeting Intelligence (Stage 3)</h2>
+            {meeting.canAnalyze && (
+              <button
+                type="button"
+                disabled={isEnriching || isAnalyzing}
+                onClick={() => void handleReanalyze()}
+              >
+                <RotateCw size={15} /> {isAnalyzing ? 'Analyzing...' : 'Re-run Analysis'}
+              </button>
+            )}
+          </div>
+
+          {!meeting.notes && (
+            <p className="muted" style={{ marginTop: 8 }}>
+              No meeting notes generated yet. Click Re-run Analysis to extract summary, decisions, and action items.
+            </p>
+          )}
+
+          {meeting.notes && (
+            <>
+              <div className="notes-section">
+                <h3>Summary</h3>
+                <p className="muted" style={{ color: '#0f172a' }}>{meeting.notes.summary}</p>
+              </div>
+
+              <div className="notes-section">
+                <h3>Key Points</h3>
+                <ul className="notes-list">
+                  {meeting.notes.keyPoints.map((kp, i) => (
+                    <li key={i}>{kp}</li>
+                  ))}
+                </ul>
+              </div>
+
+              <div className="notes-section">
+                <h3>Confirmed Decisions ({meeting.notes.decisions.length})</h3>
+                {meeting.notes.decisions.length === 0 ? (
+                  <p className="muted">No confirmed decisions extracted.</p>
+                ) : (
+                  <ul className="notes-list">
+                    {meeting.notes.decisions.map((d) => (
+                      <li key={d.id}>
+                        <span className={`badge ${d.verified ? 'verified' : 'unverified'}`} style={{ marginRight: 6 }}>
+                          {d.verified ? 'Verified' : 'Unverified'}
+                        </span>
+                        <strong>{d.title}:</strong> {d.description}
+                        {d.evidenceSegmentIds.map((segId) => (
+                          <span key={segId} className="evidence-tag">{segId}</span>
+                        ))}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
+              <div className="notes-section">
+                <h3>Action Items ({meeting.notes.actionItems.length})</h3>
+                {meeting.notes.actionItems.length === 0 ? (
+                  <p className="muted">No action items extracted.</p>
+                ) : (
+                  <ul className="notes-list">
+                    {meeting.notes.actionItems.map((a) => (
+                      <li key={a.id}>
+                        <span className={`badge ${a.verified ? 'verified' : 'unverified'}`} style={{ marginRight: 6 }}>
+                          {a.verified ? 'Verified' : 'Unverified'}
+                        </span>
+                        {a.task} — <strong>Owner:</strong> {a.assignee ?? 'Unassigned'} ·{' '}
+                        <strong>Due:</strong> {a.deadline ?? 'No deadline'}
+                        {a.evidenceSegmentIds.map((segId) => (
+                          <span key={segId} className="evidence-tag">{segId}</span>
+                        ))}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
+              <div className="notes-section">
+                <h3>Unresolved Issues ({meeting.notes.unresolvedIssues.length})</h3>
+                {meeting.notes.unresolvedIssues.length === 0 ? (
+                  <p className="muted">None.</p>
+                ) : (
+                  <ul className="notes-list">
+                    {meeting.notes.unresolvedIssues.map((u) => (
+                      <li key={u.id}>
+                        <span className={`badge ${u.verified ? 'verified' : 'unverified'}`} style={{ marginRight: 6 }}>
+                          {u.verified ? 'Verified' : 'Unverified'}
+                        </span>
+                        {u.issue}
+                        {u.evidenceSegmentIds.map((segId) => (
+                          <span key={segId} className="evidence-tag">{segId}</span>
+                        ))}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </>
+          )}
         </section>
       )}
 
