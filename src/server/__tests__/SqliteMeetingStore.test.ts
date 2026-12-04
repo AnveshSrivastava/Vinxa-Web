@@ -193,4 +193,76 @@ describe('SqliteMeetingStore', () => {
 
     migratedStore.close();
   });
+
+  it('defaults legacy insights rows missing decision category and action item confirmedAt', async () => {
+    const dbPath = await makeDbPath();
+    const store = new SqliteMeetingStore(dbPath);
+    const created = await store.createMeeting({
+      title: 'Legacy Insights Meeting',
+      source: 'microphone',
+    });
+    await store.applyBatchEnrichment(created.id, {
+      speakers: [{ id: 'spk_1', label: 'Speaker 1', uncertain: false }],
+      finalSegments: [
+        {
+          id: 'S1',
+          seqIndex: 1,
+          startMs: 0,
+          endMs: 2500,
+          text: 'Ship the landing page tomorrow.',
+          speakerId: 'spk_1',
+          speakerUncertain: false,
+          stage: 'final',
+          isFinal: true,
+        },
+      ],
+      audioDeletedAt: Date.now(),
+    });
+    store.close();
+
+    // Insert legacy insights JSON without `category` or `confirmedAt`
+    const rawDb = new DatabaseSync(dbPath);
+    rawDb
+      .prepare(
+        `INSERT INTO insights (
+          meeting_id, summary, key_points_json, decisions_json, action_items_json,
+          unresolved_issues_json, model_used, generated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        created.id,
+        'Legacy summary',
+        JSON.stringify(['Key point']),
+        JSON.stringify([
+          {
+            id: 'dec-legacy',
+            title: 'Legacy Decision',
+            description: 'Stored before Phase 10.',
+            evidenceSegmentIds: ['S1'],
+            verified: true,
+          },
+        ]),
+        JSON.stringify([
+          {
+            id: 'act-legacy',
+            task: 'Follow up',
+            assignee: null,
+            deadline: null,
+            evidenceSegmentIds: ['S1'],
+            status: 'pending',
+            verified: true,
+          },
+        ]),
+        JSON.stringify([]),
+        'gemini-3.5-flash',
+        1700000001000
+      );
+    rawDb.close();
+
+    const reopened = new SqliteMeetingStore(dbPath);
+    const loaded = await reopened.getMeeting(created.id);
+    expect(loaded?.notes?.decisions[0].category).toBe('agreement');
+    expect(loaded?.notes?.actionItems[0].confirmedAt).toBeNull();
+    reopened.close();
+  });
 });

@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import type {
   AudioSourceMode,
   LiveTranscriptSegment,
+  MeetingActionItem,
   MeetingBookmark,
   MeetingDto,
   MeetingLanguage,
@@ -98,9 +99,106 @@ export function toSharedMeetingDto(record: MeetingRecordInternal): SharedMeeting
   };
 }
 
-export type ToggleActionItemResult =
+export interface ActionItemPatch {
+  status?: 'pending' | 'completed';
+  assignee?: string | null;
+  confirmDone?: boolean;
+}
+
+export type UpdateActionItemResult =
   | { ok: true; meeting: MeetingRecordInternal }
   | { ok: false; reason: 'MEETING_NOT_FOUND' | 'ITEM_NOT_FOUND' };
+
+export type MergeTaskPackResult =
+  | { ok: true; mergedCount: number; skippedCount: number; meeting: MeetingRecordInternal }
+  | { ok: false; reason: 'MEETING_NOT_FOUND' };
+
+export function applyActionItemPatchToItem(
+  item: MeetingActionItem,
+  patch: ActionItemPatch,
+  now: number = Date.now()
+): MeetingActionItem {
+  const next: MeetingActionItem = { ...item };
+
+  if (patch.assignee !== undefined) {
+    const cleaned = patch.assignee === null ? null : patch.assignee.trim();
+    next.assignee = cleaned && cleaned.length > 0 ? cleaned : null;
+  }
+
+  if (patch.confirmDone === true) {
+    next.status = 'completed';
+    next.confirmedAt = now;
+  } else if (patch.confirmDone === false) {
+    next.status = 'pending';
+    next.confirmedAt = null;
+  } else if (patch.status !== undefined) {
+    next.status = patch.status;
+    if (patch.status === 'pending') {
+      next.confirmedAt = null;
+    }
+  }
+
+  return next;
+}
+
+export function buildMergedNotes(
+  record: MeetingRecordInternal,
+  incomingItems: readonly MeetingActionItem[],
+  now: number = Date.now()
+): { notes: MeetingNotes; mergedCount: number; skippedCount: number } {
+  const activeSegments =
+    record.finalSegments.length > 0 ? record.finalSegments : record.liveSegments;
+  const validSegmentIds = new Set(activeSegments.map((s) => s.id));
+
+  const baseNotes: MeetingNotes = record.notes ?? {
+    summary: 'Imported external task pack.',
+    keyPoints: [],
+    decisions: [],
+    actionItems: [],
+    unresolvedIssues: [],
+    modelUsed: 'task-pack-import',
+    generatedAt: now,
+  };
+
+  const existingIds = new Set(baseNotes.actionItems.map((a) => a.id));
+  const mergedItems: MeetingActionItem[] = [...baseNotes.actionItems];
+  let mergedCount = 0;
+  let skippedCount = 0;
+
+  for (const incoming of incomingItems) {
+    const id = incoming.id.trim();
+    if (!id || existingIds.has(id)) {
+      skippedCount++;
+      continue;
+    }
+    existingIds.add(id);
+
+    const validEvidence = (incoming.evidenceSegmentIds ?? []).filter((segId) =>
+      validSegmentIds.has(segId)
+    );
+
+    mergedItems.push({
+      id,
+      task: incoming.task.trim(),
+      assignee: incoming.assignee?.trim() || null,
+      deadline: incoming.deadline?.trim() || null,
+      evidenceSegmentIds: validEvidence,
+      status: incoming.status === 'completed' ? 'completed' : 'pending',
+      confirmedAt: incoming.status === 'completed' ? (incoming.confirmedAt ?? null) : null,
+      verified: validEvidence.length > 0,
+    });
+    mergedCount++;
+  }
+
+  return {
+    notes: {
+      ...baseNotes,
+      actionItems: mergedItems,
+    },
+    mergedCount,
+    skippedCount,
+  };
+}
 
 export interface MeetingStore {
   createMeeting(input: {
@@ -118,11 +216,15 @@ export interface MeetingStore {
     meetingId: string,
     input: { timestampMs: number; label: string }
   ): Promise<MeetingBookmark | null>;
-  toggleActionItemStatus(
+  updateActionItem(
     meetingId: string,
     itemId: string,
-    status: 'pending' | 'completed'
-  ): Promise<ToggleActionItemResult>;
+    patch: ActionItemPatch
+  ): Promise<UpdateActionItemResult>;
+  mergeTaskPack(
+    meetingId: string,
+    incomingItems: readonly MeetingActionItem[]
+  ): Promise<MergeTaskPackResult>;
   upsertLiveSegment(meetingId: string, segment: LiveTranscriptSegment): Promise<void>;
   markProcessingStarted(
     meetingId: string,
@@ -248,21 +350,36 @@ export class InMemoryMeetingStore implements MeetingStore {
     return structuredClone(bookmark);
   }
 
-  async toggleActionItemStatus(
+  async updateActionItem(
     meetingId: string,
     itemId: string,
-    status: 'pending' | 'completed'
-  ): Promise<ToggleActionItemResult> {
+    patch: ActionItemPatch
+  ): Promise<UpdateActionItemResult> {
     const rec = this.records.get(meetingId);
     if (!rec) return { ok: false, reason: 'MEETING_NOT_FOUND' };
     if (!rec.notes) return { ok: false, reason: 'ITEM_NOT_FOUND' };
 
-    const item = rec.notes.actionItems.find((a) => a.id === itemId);
-    if (!item) return { ok: false, reason: 'ITEM_NOT_FOUND' };
+    const idx = rec.notes.actionItems.findIndex((a) => a.id === itemId);
+    if (idx === -1) return { ok: false, reason: 'ITEM_NOT_FOUND' };
 
-    item.status = status;
-    rec.updatedAt = Date.now();
+    const now = Date.now();
+    rec.notes.actionItems[idx] = applyActionItemPatchToItem(rec.notes.actionItems[idx], patch, now);
+    rec.updatedAt = now;
     return { ok: true, meeting: structuredClone(rec) };
+  }
+
+  async mergeTaskPack(
+    meetingId: string,
+    incomingItems: readonly MeetingActionItem[]
+  ): Promise<MergeTaskPackResult> {
+    const rec = this.records.get(meetingId);
+    if (!rec) return { ok: false, reason: 'MEETING_NOT_FOUND' };
+
+    const now = Date.now();
+    const { notes, mergedCount, skippedCount } = buildMergedNotes(rec, incomingItems, now);
+    rec.notes = notes;
+    rec.updatedAt = now;
+    return { ok: true, mergedCount, skippedCount, meeting: structuredClone(rec) };
   }
 
   async upsertLiveSegment(meetingId: string, segment: LiveTranscriptSegment): Promise<void> {

@@ -76,10 +76,20 @@ export interface TranscriptSegment {
   isFinal: boolean;
 }
 
+export const DECISION_CATEGORIES = [
+  'agreement',
+  'commitment',
+  'poll_result',
+  'deviation',
+] as const;
+
+export type DecisionCategory = (typeof DECISION_CATEGORIES)[number];
+
 export interface MeetingDecision {
   id: string;
   title: string;
   description: string;
+  category?: DecisionCategory;
   evidenceSegmentIds: string[];
   verified: boolean;
 }
@@ -91,7 +101,17 @@ export interface MeetingActionItem {
   deadline: string | null;
   evidenceSegmentIds: string[];
   status: 'pending' | 'completed';
+  confirmedAt?: number | null;
   verified: boolean;
+}
+
+export type WebhookExportFormat = 'generic' | 'jira' | 'ado';
+
+export interface TaskPackPayload {
+  version: 1;
+  sourceMeetingTitle: string;
+  exportedAt: number;
+  actionItems: MeetingActionItem[];
 }
 
 export interface UnresolvedIssue {

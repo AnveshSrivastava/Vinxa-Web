@@ -5,14 +5,16 @@ import type { AudioSourceMode, CaptureStatus, RecordedAudioResult } from '../aud
 import type {
   LiveConnectionState,
   LiveTranscriptSegment,
+  MeetingActionItem,
   MeetingBookmark,
   MeetingDto,
   MeetingLanguage,
   ShareLinkResponse,
+  WebhookExportFormat,
 } from '../shared/protocol';
 import { LiveTranscriptionClient } from '../transcription/LiveTranscriptionClient';
 import { LandingSetupView } from './components/LandingSetupView';
-import { MeetingReportView } from './components/MeetingReportView';
+import { type ActionItemPatch, MeetingReportView } from './components/MeetingReportView';
 import { ProcessingView } from './components/ProcessingView';
 import { RecordingView } from './components/RecordingView';
 import { SharedReportView } from './SharedReportView';
@@ -307,20 +309,59 @@ function OwnerWorkspaceView() {
     }
   }
 
-  async function handleToggleActionItem(itemId: string, nextStatus: 'pending' | 'completed') {
+  async function handleUpdateActionItem(itemId: string, patch: ActionItemPatch) {
     if (!meeting) return;
     const res = await fetch(
       `/api/meetings/${encodeURIComponent(meeting.id)}/action-items/${encodeURIComponent(itemId)}`,
       {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: nextStatus }),
+        body: JSON.stringify(patch),
       }
     );
     if (res.ok) {
       const updated = (await res.json()) as MeetingDto;
       setMeeting(updated);
     }
+  }
+
+  async function handleMergeTasks(actionItems: MeetingActionItem[]) {
+    if (!meeting) return null;
+    const res = await fetch(`/api/meetings/${encodeURIComponent(meeting.id)}/merge-tasks`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ actionItems }),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      mergedCount: number;
+      skippedCount: number;
+      meeting: MeetingDto;
+    };
+    setMeeting(data.meeting);
+    return { mergedCount: data.mergedCount, skippedCount: data.skippedCount };
+  }
+
+  async function handleExportWebhook(webhookUrl: string, format: WebhookExportFormat) {
+    if (!meeting) return { ok: false, message: 'No active meeting.' };
+    const res = await fetch(`/api/meetings/${encodeURIComponent(meeting.id)}/export-webhook`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ webhookUrl, format }),
+    });
+    const body = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      status?: number;
+      itemCount?: number;
+      error?: string;
+    };
+    if (!res.ok) {
+      return { ok: false, message: body.error || `Export failed (HTTP ${res.status})` };
+    }
+    return {
+      ok: true,
+      message: `Exported ${body.itemCount ?? 0} task(s) to ${format.toUpperCase()} (HTTP ${body.status ?? 200}).`,
+    };
   }
 
   async function handleGenerateShare() {
@@ -463,7 +504,9 @@ function OwnerWorkspaceView() {
         isBusy={isBusyAction}
         noticeMsg={noticeMsg}
         onSaveTitle={handleSaveTitle}
-        onToggleActionItem={handleToggleActionItem}
+        onUpdateActionItem={handleUpdateActionItem}
+        onMergeTasks={handleMergeTasks}
+        onExportWebhook={handleExportWebhook}
         onReanalyze={handleReanalyze}
         onRetryEnrichment={handleRetryEnrichment}
         onGenerateShare={handleGenerateShare}

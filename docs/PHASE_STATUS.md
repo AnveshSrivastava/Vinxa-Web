@@ -12,7 +12,7 @@
 | **7** | Frontend Product Experience & Integration | **APPROVED** | Dark SaaS UI (Landing, Recording, Processing, Report w/ click-to-highlight evidence, title edit, action toggles, `/s/:token`), SPA `dist/` serving, 35/35 tests, and single-origin Chrome E2E passed and committed. |
 | **8** | End-to-End QA & Deployment | **APPROVED** | `Dockerfile`, `.dockerignore`, updated `README.md`, `demo:seed` fallback, `docs/QA_AND_DEMO.md`, secret audit, 35/35 tests, and fresh-profile Chrome QA drills passed and committed. |
 | **9** | Live Moment Bookmarks & Multi-Language Capture | **APPROVED** | Live bookmarks (`bookmarks_json`), 7-language setup + Stage 1/2/3 propagation, safe `PRAGMA table_info` SQLite migrations, 43/43 tests, and Chrome `/`, `/meetings/:id`, & incognito `/s/:token` E2E passed and committed. |
-| **10** | Task Workflows, Commitments & Jira/ADO Webhook Export | **PROPOSED** | Phase 10 proposal submitted for approval. |
+| **10** | Task Workflows, Commitments & Jira/ADO Webhook Export | **APPROVED** | Decision categories, By Owner / Copy Task Pack / Merge Task Pack, inline assign & Confirm Done, SSRF-safe Jira/ADO/Generic webhook export verified and committed. |
 
 ## Locked Architectural Decisions (Phase 0)
 

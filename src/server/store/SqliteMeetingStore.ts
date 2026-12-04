@@ -16,10 +16,14 @@ import type {
 } from '../../shared/protocol.js';
 import { openDatabase } from '../db/sqlite.js';
 import {
+  applyActionItemPatchToItem,
+  buildMergedNotes,
   generateCryptographicShareToken,
+  type ActionItemPatch,
   type MeetingRecordInternal,
   type MeetingStore,
-  type ToggleActionItemResult,
+  type MergeTaskPackResult,
+  type UpdateActionItemResult,
 } from './MeetingStore.js';
 
 interface MeetingRow {
@@ -152,8 +156,16 @@ export class SqliteMeetingStore implements MeetingStore {
       ? {
           summary: insightRow.summary,
           keyPoints: JSON.parse(insightRow.key_points_json) as string[],
-          decisions: JSON.parse(insightRow.decisions_json) as MeetingDecision[],
-          actionItems: JSON.parse(insightRow.action_items_json) as MeetingActionItem[],
+          decisions: (JSON.parse(insightRow.decisions_json) as MeetingDecision[]).map((d) => ({
+            ...d,
+            category: d.category ?? 'agreement',
+          })),
+          actionItems: (JSON.parse(insightRow.action_items_json) as MeetingActionItem[]).map(
+            (a) => ({
+              ...a,
+              confirmedAt: a.confirmedAt ?? null,
+            })
+          ),
           unresolvedIssues: JSON.parse(insightRow.unresolved_issues_json) as UnresolvedIssue[],
           modelUsed: insightRow.model_used,
           generatedAt: insightRow.generated_at,
@@ -284,11 +296,11 @@ export class SqliteMeetingStore implements MeetingStore {
     return bookmark;
   }
 
-  async toggleActionItemStatus(
+  async updateActionItem(
     meetingId: string,
     itemId: string,
-    status: 'pending' | 'completed'
-  ): Promise<ToggleActionItemResult> {
+    patch: ActionItemPatch
+  ): Promise<UpdateActionItemResult> {
     const current = await this.getMeeting(meetingId);
     if (!current) return { ok: false, reason: 'MEETING_NOT_FOUND' };
     if (!current.notes) return { ok: false, reason: 'ITEM_NOT_FOUND' };
@@ -296,10 +308,10 @@ export class SqliteMeetingStore implements MeetingStore {
     const idx = current.notes.actionItems.findIndex((a) => a.id === itemId);
     if (idx === -1) return { ok: false, reason: 'ITEM_NOT_FOUND' };
 
-    const updatedActionItems = current.notes.actionItems.map((a, i) =>
-      i === idx ? { ...a, status } : a
-    );
     const now = Date.now();
+    const updatedActionItems = current.notes.actionItems.map((a, i) =>
+      i === idx ? applyActionItemPatchToItem(a, patch, now) : a
+    );
     this.runInTransaction(() => {
       this.db
         .prepare('UPDATE insights SET action_items_json = ? WHERE meeting_id = ?')
@@ -311,6 +323,45 @@ export class SqliteMeetingStore implements MeetingStore {
 
     const refreshed = await this.getMeeting(meetingId);
     return { ok: true, meeting: refreshed! };
+  }
+
+  async mergeTaskPack(
+    meetingId: string,
+    incomingItems: readonly MeetingActionItem[]
+  ): Promise<MergeTaskPackResult> {
+    const current = await this.getMeeting(meetingId);
+    if (!current) return { ok: false, reason: 'MEETING_NOT_FOUND' };
+
+    const now = Date.now();
+    const { notes, mergedCount, skippedCount } = buildMergedNotes(current, incomingItems, now);
+
+    this.runInTransaction(() => {
+      this.db
+        .prepare(
+          `INSERT INTO insights (
+            meeting_id, summary, key_points_json, decisions_json,
+            action_items_json, unresolved_issues_json, model_used, generated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(meeting_id) DO UPDATE SET
+            action_items_json = excluded.action_items_json`
+        )
+        .run(
+          meetingId,
+          notes.summary,
+          JSON.stringify(notes.keyPoints),
+          JSON.stringify(notes.decisions),
+          JSON.stringify(notes.actionItems),
+          JSON.stringify(notes.unresolvedIssues),
+          notes.modelUsed,
+          notes.generatedAt
+        );
+      this.db
+        .prepare('UPDATE meetings SET updated_at = ? WHERE id = ?')
+        .run(now, meetingId);
+    });
+
+    const refreshed = await this.getMeeting(meetingId);
+    return { ok: true, mergedCount, skippedCount, meeting: refreshed! };
   }
 
   async upsertLiveSegment(meetingId: string, segment: LiveTranscriptSegment): Promise<void> {

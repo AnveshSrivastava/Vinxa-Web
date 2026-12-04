@@ -52,9 +52,13 @@ const INTELLIGENCE_RESPONSE_SCHEMA: Schema = {
           id: { type: Type.STRING },
           title: { type: Type.STRING },
           description: { type: Type.STRING },
+          category: {
+            type: Type.STRING,
+            enum: ['agreement', 'commitment', 'poll_result', 'deviation'],
+          },
           evidenceSegmentIds: { type: Type.ARRAY, items: { type: Type.STRING } },
         },
-        required: ['id', 'title', 'description', 'evidenceSegmentIds'],
+        required: ['id', 'title', 'description', 'category', 'evidenceSegmentIds'],
       },
     },
     actionItems: {
@@ -111,9 +115,14 @@ export function buildIntelligencePrompt(
   return `You are a strict meeting intelligence analyst. Extract accurate, evidence-backed structured notes from the transcript below.
 
 RULES:
-1. CONFIRMED DECISIONS ONLY: Only put explicit, agreed-upon decisions in "decisions".
+1. CONFIRMED DECISIONS & OUTCOMES ONLY: Only put explicit, agreed-upon outcomes in "decisions".
    - Do NOT put unapproved proposals, suggestions ("we could...", "what if..."), or deferred topics ("let's discuss next week") into "decisions".
    - Do NOT put rejected proposals into "decisions" unless the agreement is explicitly that an option was rejected/kept unchanged and clearly labeled as a rejection/retention decision; better yet, place rejected or debated options without final resolution in "unresolvedIssues" or "keyPoints" when ambiguous.
+   - Classify each entry's "category" accurately:
+     * "agreement" — a standard confirmed team decision or consensus.
+     * "commitment" — a speaker or group explicitly committing to a policy, SLA, budget, or deliverable promise.
+     * "poll_result" — a vote or majority preference tally captured during the meeting.
+     * "deviation" — an explicit change of plan, pivot, or approved exception from a prior rule/plan.
 2. CONTRADICTIONS: If speakers contradict each other or change their mind, follow only the final explicit consensus if reached; if left contradictory or unsettled, place it in "unresolvedIssues" instead of "decisions".
 3. ACTION ITEMS: Extract concrete follow-up tasks.
    - Set "assignee" to null if no owner is explicitly named. Never guess or invent an owner.

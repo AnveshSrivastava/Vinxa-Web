@@ -4,12 +4,21 @@ import path from 'node:path';
 import express, { type Router } from 'express';
 import multer from 'multer';
 import { z } from 'zod';
-import { SUPPORTED_LANGUAGES, type MeetingLanguage } from '../../shared/protocol.js';
+import {
+  SUPPORTED_LANGUAGES,
+  type MeetingActionItem,
+  type MeetingLanguage,
+} from '../../shared/protocol.js';
 import {
   BatchTranscriptionError,
   type BatchTranscriptionService,
 } from '../gemini/GeminiBatchTranscriptionService.js';
 import type { IntelligenceService } from '../gemini/GeminiIntelligenceService.js';
+import {
+  WebhookDeliveryError,
+  WebhookValidationError,
+  dispatchWebhookExport,
+} from '../services/WebhookExporter.js';
 import { toMeetingDto, type MeetingStore } from '../store/MeetingStore.js';
 import { reconcileBatchTranscription } from '../transcription/TranscriptReconciler.js';
 
@@ -23,8 +32,38 @@ const PatchMeetingSchema = z.object({
   title: z.string().trim().min(1).max(160),
 });
 
-const PatchActionItemSchema = z.object({
-  status: z.enum(['pending', 'completed']),
+const PatchActionItemSchema = z
+  .object({
+    status: z.enum(['pending', 'completed']).optional(),
+    assignee: z.string().trim().max(120).nullable().optional(),
+    confirmDone: z.boolean().optional(),
+  })
+  .refine(
+    (d) => d.status !== undefined || d.assignee !== undefined || d.confirmDone !== undefined,
+    { message: 'At least one action item field must be provided.' }
+  );
+
+const MergeTaskPackSchema = z.object({
+  actionItems: z
+    .array(
+      z.object({
+        id: z.string().trim().min(1).max(120),
+        task: z.string().trim().min(1).max(500),
+        assignee: z.string().trim().max(120).nullable().optional().default(null),
+        deadline: z.string().trim().max(120).nullable().optional().default(null),
+        evidenceSegmentIds: z.array(z.string()).optional().default([]),
+        status: z.enum(['pending', 'completed']).optional().default('pending'),
+        confirmedAt: z.number().nullable().optional().default(null),
+        verified: z.boolean().optional().default(false),
+      })
+    )
+    .min(1)
+    .max(200),
+});
+
+const ExportWebhookSchema = z.object({
+  webhookUrl: z.string().trim().min(1).max(2000),
+  format: z.enum(['generic', 'jira', 'ado']).optional().default('generic'),
 });
 
 const CreateBookmarkSchema = z.object({
@@ -122,14 +161,14 @@ export function createMeetingsRouter(options: {
   router.patch('/:id/action-items/:itemId', async (req, res) => {
     const parsed = PatchActionItemSchema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: 'Invalid action item status.' });
+      res.status(400).json({ error: 'Invalid action item update payload.' });
       return;
     }
 
-    const result = await options.store.toggleActionItemStatus(
+    const result = await options.store.updateActionItem(
       req.params.id,
       req.params.itemId,
-      parsed.data.status
+      parsed.data
     );
 
     if (!result.ok) {
@@ -143,6 +182,70 @@ export function createMeetingsRouter(options: {
     }
 
     res.status(200).json(toMeetingDto(result.meeting));
+  });
+
+  router.post('/:id/merge-tasks', async (req, res) => {
+    const parsed = MergeTaskPackSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid task pack payload.' });
+      return;
+    }
+
+    const items: MeetingActionItem[] = parsed.data.actionItems.map((a) => ({
+      id: a.id,
+      task: a.task,
+      assignee: a.assignee ?? null,
+      deadline: a.deadline ?? null,
+      evidenceSegmentIds: a.evidenceSegmentIds,
+      status: a.status,
+      confirmedAt: a.confirmedAt ?? null,
+      verified: a.verified,
+    }));
+
+    const result = await options.store.mergeTaskPack(req.params.id, items);
+    if (!result.ok) {
+      res.status(404).json({ error: 'Meeting not found.' });
+      return;
+    }
+
+    res.status(200).json({
+      mergedCount: result.mergedCount,
+      skippedCount: result.skippedCount,
+      meeting: toMeetingDto(result.meeting),
+    });
+  });
+
+  router.post('/:id/export-webhook', async (req, res) => {
+    const parsed = ExportWebhookSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid webhook export payload.' });
+      return;
+    }
+
+    const meeting = await options.store.getMeeting(req.params.id);
+    if (!meeting) {
+      res.status(404).json({ error: 'Meeting not found.' });
+      return;
+    }
+
+    try {
+      const exportResult = await dispatchWebhookExport(
+        meeting,
+        parsed.data.webhookUrl,
+        parsed.data.format
+      );
+      res.status(200).json(exportResult);
+    } catch (err) {
+      if (err instanceof WebhookValidationError) {
+        res.status(400).json({ error: err.message });
+        return;
+      }
+      if (err instanceof WebhookDeliveryError) {
+        res.status(502).json({ error: err.message });
+        return;
+      }
+      res.status(502).json({ error: 'Webhook export failed.' });
+    }
   });
 
   async function runIntelligence(meetingId: string) {

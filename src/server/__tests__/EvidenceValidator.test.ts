@@ -106,4 +106,66 @@ describe('EvidenceValidator', () => {
       verified: false,
     });
   });
+
+  it('preserves Phase 10 decision categories and initializes confirmedAt to null', () => {
+    const raw = RawIntelligenceZodSchema.parse({
+      summary: 'Pricing and commitments settled.',
+      keyPoints: ['Vote passed'],
+      decisions: [
+        {
+          id: 'd1',
+          title: 'Use PostgreSQL',
+          description: 'Team agreed on primary DB.',
+          category: 'agreement',
+          evidenceSegmentIds: ['S1'],
+        },
+        {
+          id: 'd2',
+          title: 'Freeze scope Friday',
+          description: 'Engineering committed to feature freeze.',
+          category: 'commitment',
+          evidenceSegmentIds: ['S2'],
+        },
+        {
+          id: 'd3',
+          title: '3-1 vote for SSO',
+          description: 'Poll favored SAML first.',
+          category: 'poll_result',
+          evidenceSegmentIds: ['S3'],
+        },
+        {
+          id: 'd4',
+          title: 'Drop mobile v1',
+          description: 'Deferred mobile launch to Q3.',
+          category: 'deviation',
+          evidenceSegmentIds: ['S2', 'S3'],
+        },
+      ],
+      actionItems: [
+        {
+          id: 'a1',
+          task: 'Draft SAML spec',
+          assignee: 'Alice',
+          deadline: 'Thursday',
+          evidenceSegmentIds: ['S3'],
+        },
+      ],
+      unresolvedIssues: [],
+    });
+
+    const notes = validateAndNormalizeNotes(raw, validIds, 'gemini-3.5-flash', 2000);
+    expect(notes.decisions.map((d) => d.category)).toEqual([
+      'agreement',
+      'commitment',
+      'poll_result',
+      'deviation',
+    ]);
+    expect(notes.decisions.every((d) => d.verified)).toBe(true);
+    expect(notes.actionItems[0]).toMatchObject({
+      id: 'a1',
+      status: 'pending',
+      confirmedAt: null,
+      verified: true,
+    });
+  });
 });

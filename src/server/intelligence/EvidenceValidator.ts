@@ -1,9 +1,10 @@
 import { z } from 'zod';
-import type {
-  MeetingActionItem,
-  MeetingDecision,
-  MeetingNotes,
-  UnresolvedIssue,
+import {
+  DECISION_CATEGORIES,
+  type MeetingActionItem,
+  type MeetingDecision,
+  type MeetingNotes,
+  type UnresolvedIssue,
 } from '../../shared/protocol.js';
 
 export const RawIntelligenceZodSchema = z.object({
@@ -14,6 +15,7 @@ export const RawIntelligenceZodSchema = z.object({
       id: z.string().optional().default(''),
       title: z.string().trim().min(1),
       description: z.string().trim().min(1),
+      category: z.enum(DECISION_CATEGORIES).optional().default('agreement'),
       evidenceSegmentIds: z.array(z.string()),
     })
   ),
@@ -108,6 +110,7 @@ export function validateAndNormalizeNotes(
       id: ensureUniqueId(d.id, 'dec', idx, usedDecisionIds),
       title: d.title.trim(),
       description: d.description.trim(),
+      category: d.category ?? 'agreement',
       evidenceSegmentIds,
       verified: evidenceSegmentIds.length > 0,
     };
@@ -123,6 +126,7 @@ export function validateAndNormalizeNotes(
       deadline: normalizeOptionalField(a.deadline),
       evidenceSegmentIds,
       status: 'pending',
+      confirmedAt: null,
       verified: evidenceSegmentIds.length > 0,
     };
   });
