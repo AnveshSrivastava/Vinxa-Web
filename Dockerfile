@@ -15,7 +15,6 @@ ENV TEMP_AUDIO_DIR=/data/temp
 
 RUN mkdir -p /data/temp
 
-VOLUME ["/data"]
 EXPOSE 3001
 
 CMD ["npm", "start"]
