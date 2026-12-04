@@ -10,5 +10,5 @@
     "noEmit": true,
     "types": ["node"]
   },
-  "include": ["src/validation/**/*.ts"]
+  "include": ["src/validation/**/*.ts", "src/server/**/*.ts", "src/shared/**/*.ts"]
 }

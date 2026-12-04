@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Mic, Monitor, Pause, Play, Square, AlertCircle } from 'lucide-react';
 import { AudioCaptureEngine } from '../audio/AudioCaptureEngine';
 import type { AudioSourceMode, CaptureStatus, RecordedAudioResult } from '../audio/types';
+import type { LiveConnectionState, LiveTranscriptSegment } from '../shared/protocol';
+import { LiveTranscriptionClient } from '../transcription/LiveTranscriptionClient';
 
 function formatDuration(ms: number): string {
   const totalSec = Math.floor(ms / 1000);
@@ -12,6 +14,7 @@ function formatDuration(ms: number): string {
 
 export function App() {
   const engineRef = useRef<AudioCaptureEngine | null>(null);
+  const liveClientRef = useRef<LiveTranscriptionClient | null>(null);
 
   const [source, setSource] = useState<AudioSourceMode>('microphone');
   const [status, setStatus] = useState<CaptureStatus>('idle');
@@ -25,6 +28,11 @@ export function App() {
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
   const [recorded, setRecorded] = useState<RecordedAudioResult | null>(null);
   const [playbackUrl, setPlaybackUrl] = useState<string | null>(null);
+
+  const [liveState, setLiveState] = useState<LiveConnectionState>('idle');
+  const [liveDetail, setLiveDetail] = useState<string | null>(null);
+  const [segments, setSegments] = useState<LiveTranscriptSegment[]>([]);
+  const [interimText, setInterimText] = useState('');
 
   useEffect(() => {
     if (!recorded) {
@@ -50,6 +58,7 @@ export function App() {
 
   useEffect(() => {
     return () => {
+      liveClientRef.current?.dispose();
       void engineRef.current?.dispose();
     };
   }, []);
@@ -67,8 +76,30 @@ export function App() {
     setPcmChunks(0);
     setPcmBytes(0);
     setElapsedMs(0);
+    setSegments([]);
+    setInterimText('');
+    setLiveDetail(null);
 
+    liveClientRef.current?.dispose();
     await engineRef.current?.dispose();
+
+    const meetingId = crypto.randomUUID();
+    const liveClient = new LiveTranscriptionClient(meetingId, {
+      onStateChange: (next, detail) => {
+        setLiveState(next);
+        setLiveDetail(detail ?? null);
+      },
+      onInterim: (text) => {
+        setInterimText(text);
+      },
+      onSegmentsChange: (nextSegments) => {
+        setSegments(nextSegments);
+      },
+      onError: (msg) => {
+        setLiveDetail(msg);
+      },
+    });
+    liveClientRef.current = liveClient;
 
     const engine = new AudioCaptureEngine({
       onStatusChange: (next) => setStatus(next),
@@ -77,6 +108,7 @@ export function App() {
         setPcmChunks((c) => c + 1);
         setPcmBytes((b) => b + chunk.byteLength);
         setElapsedMs(tMs);
+        liveClient.sendPcmChunk(chunk, tMs);
       },
       onError: (err) => {
         setErrorMsg(`[${err.code}] ${err.message}`);
@@ -84,6 +116,8 @@ export function App() {
       onStopped: (result) => {
         setElapsedMs(result.durationMs);
         setRecorded(result);
+        setInterimText('');
+        liveClient.stop();
         if (result.stoppedReason === 'track_ended') {
           setNoticeMsg('Audio source stopped externally (e.g., "Stop sharing"). Recording was preserved cleanly.');
         }
@@ -95,13 +129,15 @@ export function App() {
       await engine.start(source);
       setSampleRate(engine.getSampleRate());
       setMimeType(engine.getActiveMimeType());
+      liveClient.connect();
     } catch {
-      // Error already surfaced via onError callback
+      liveClient.dispose();
     }
   }
 
   function handlePause() {
     engineRef.current?.pause();
+    liveClientRef.current?.pause();
     if (engineRef.current) {
       setElapsedMs(engineRef.current.getElapsedMs());
     }
@@ -109,6 +145,7 @@ export function App() {
 
   function handleResume() {
     engineRef.current?.resume();
+    liveClientRef.current?.resume();
   }
 
   async function handleStop() {
@@ -125,10 +162,9 @@ export function App() {
   return (
     <main className="container">
       <section className="card">
-        <h1>Vinxa Web — Phase 2 Audio Capture Verification</h1>
+        <h1>Vinxa Web — Phase 3 Real-Time Transcription Verification</h1>
         <p className="muted">
-          Minimal capture harness verifying <code>getUserMedia</code>, <code>getDisplayMedia</code>,{' '}
-          <code>MediaRecorder</code> preservation, and 16kHz mono PCM <code>AudioWorklet</code> output.
+          Captures Microphone or Browser Tab audio, preserves original audio locally, and streams 16kHz PCM over WebSocket to Gemini Live.
         </p>
       </section>
 
@@ -202,6 +238,39 @@ export function App() {
               {sampleRate ? `${sampleRate} Hz` : '—'} / {mimeType || '—'}
             </span>
           </div>
+        </div>
+      </section>
+
+      <section className="card">
+        <div className="row" style={{ justifyContent: 'space-between' }}>
+          <h2 style={{ margin: 0, fontSize: 16 }}>Live Transcript</h2>
+          <span className={`badge ${liveState}`}>WS: {liveState}</span>
+        </div>
+        {liveState === 'degraded' && (
+          <div className="notice" style={{ marginTop: 10 }} role="status">
+            Live transcription unavailable ({liveDetail ?? 'connection lost'}) — audio recording continues normally.
+          </div>
+        )}
+        <div className="transcript-box" aria-live="polite">
+          {segments.length === 0 && !interimText && (
+            <p className="muted">
+              {status === 'recording' ? 'Listening for speech...' : 'Start capture to view live transcription.'}
+            </p>
+          )}
+          {segments.map((seg) => (
+            <div key={seg.id} className="transcript-line">
+              <span className="transcript-ts">
+                [{formatDuration(seg.startMs)}] {seg.id}
+              </span>
+              <span>{seg.text}</span>
+            </div>
+          ))}
+          {interimText && (
+            <div className="transcript-interim">
+              <span className="transcript-ts">[live]</span>
+              {interimText}
+            </div>
+          )}
         </div>
       </section>
 

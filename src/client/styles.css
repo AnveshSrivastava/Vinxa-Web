@@ -142,3 +142,64 @@ audio {
   width: 100%;
   margin-top: 10px;
 }
+
+.badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  border: 1px solid #cbd5e1;
+  background: #f1f5f9;
+  color: #334155;
+}
+
+.badge.connected {
+  background: #dcfce7;
+  border-color: #86efac;
+  color: #166534;
+}
+
+.badge.reconnecting,
+.badge.connecting {
+  background: #fef9c3;
+  border-color: #fde047;
+  color: #854d0e;
+}
+
+.badge.degraded {
+  background: #fee2e2;
+  border-color: #fca5a5;
+  color: #991b1b;
+}
+
+.transcript-box {
+  margin-top: 10px;
+  max-height: 280px;
+  overflow-y: auto;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 12px;
+  background: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.transcript-line {
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.transcript-ts {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  color: #64748b;
+  margin-right: 8px;
+}
+
+.transcript-interim {
+  font-size: 14px;
+  color: #475569;
+  font-style: italic;
+}
