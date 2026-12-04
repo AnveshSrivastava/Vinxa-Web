@@ -36,6 +36,10 @@ const PatchMeetingSchema = z.object({
   title: z.string().trim().min(1).max(160),
 });
 
+const PatchSpeakerSchema = z.object({
+  displayName: z.string().trim().max(60),
+});
+
 const PatchActionItemSchema = z
   .object({
     status: z.enum(['pending', 'completed']).optional(),
@@ -230,6 +234,32 @@ export function createMeetingsRouter(options: {
           result.reason === 'MEETING_NOT_FOUND'
             ? 'Meeting not found.'
             : 'Action item not found.',
+      });
+      return;
+    }
+
+    res.status(200).json(toMeetingDto(result.meeting));
+  });
+
+  router.patch('/:id/speakers/:speakerId', async (req, res) => {
+    const parsed = PatchSpeakerSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Display name must be a string up to 60 characters.' });
+      return;
+    }
+
+    const result = await options.store.updateSpeakerName(
+      req.params.id,
+      req.params.speakerId,
+      parsed.data.displayName
+    );
+
+    if (!result.ok) {
+      res.status(404).json({
+        error:
+          result.reason === 'MEETING_NOT_FOUND'
+            ? 'Meeting not found.'
+            : 'Speaker not found.',
       });
       return;
     }

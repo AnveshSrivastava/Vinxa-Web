@@ -366,6 +366,22 @@ function OwnerWorkspaceView() {
     }
   }
 
+  async function handleUpdateSpeakerName(speakerId: string, displayName: string) {
+    if (!meeting) return;
+    const res = await fetch(
+      `/api/meetings/${encodeURIComponent(meeting.id)}/speakers/${encodeURIComponent(speakerId)}`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ displayName }),
+      }
+    );
+    if (res.ok) {
+      const updated = (await res.json()) as MeetingDto;
+      setMeeting(updated);
+    }
+  }
+
   async function handleMergeTasks(actionItems: MeetingActionItem[]) {
     if (!meeting) return null;
     const res = await fetch(`/api/meetings/${encodeURIComponent(meeting.id)}/merge-tasks`, {
@@ -548,6 +564,7 @@ function OwnerWorkspaceView() {
         noticeMsg={noticeMsg}
         initialHighlightSegmentId={initialHighlightSegmentId}
         onSaveTitle={handleSaveTitle}
+        onUpdateSpeakerName={handleUpdateSpeakerName}
         onUpdateActionItem={handleUpdateActionItem}
         onMergeTasks={handleMergeTasks}
         onExportWebhook={handleExportWebhook}

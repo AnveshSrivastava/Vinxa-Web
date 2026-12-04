@@ -27,6 +27,7 @@ import {
 import {
   findNearestSegmentId,
   getLanguageLabel,
+  getSpeakerDisplayName,
   type AudioSourceMode,
   type DecisionCategory,
   type MeetingActionItem,
@@ -71,6 +72,7 @@ interface MeetingReportViewProps {
   noticeMsg?: string | null;
   initialHighlightSegmentId?: string | null;
   onSaveTitle?: (nextTitle: string) => Promise<void>;
+  onUpdateSpeakerName?: (speakerId: string, displayName: string) => Promise<void>;
   onUpdateActionItem?: (itemId: string, patch: ActionItemPatch) => Promise<void>;
   onMergeTasks?: (
     actionItems: MeetingActionItem[]
@@ -190,7 +192,7 @@ function ActionItemCard({
   }, [item.assignee, isAssigning]);
 
   const speakerSuggestions = Array.from(
-    new Set(speakers.map((s) => s.label.trim()).filter(Boolean))
+    new Set(speakers.map((s) => getSpeakerDisplayName(s).trim()).filter(Boolean))
   );
 
   async function saveAssignee(nextAssignee: string | null) {
@@ -375,6 +377,7 @@ export function MeetingReportView({
   noticeMsg,
   initialHighlightSegmentId,
   onSaveTitle,
+  onUpdateSpeakerName,
   onUpdateActionItem,
   onMergeTasks,
   onExportWebhook,
@@ -390,6 +393,9 @@ export function MeetingReportView({
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState(report.title);
   const [copiedShare, setCopiedShare] = useState(false);
+  const [editingSpeakerId, setEditingSpeakerId] = useState<string | null>(null);
+  const [speakerNameDraft, setSpeakerNameDraft] = useState('');
+  const [savingSpeaker, setSavingSpeaker] = useState(false);
   const [taskViewMode, setTaskViewMode] = useState<'all' | 'by_owner'>('all');
   const [assigningItemId, setAssigningItemId] = useState<string | null>(null);
   const [copiedTaskPack, setCopiedTaskPack] = useState(false);
@@ -459,6 +465,20 @@ export function MeetingReportView({
   }
 
   const notes = report.notes;
+  const speakersById = new Map(report.speakers.map((s) => [s.id, s]));
+  const editingSpeaker = editingSpeakerId ? speakersById.get(editingSpeakerId) ?? null : null;
+
+  async function saveSpeakerName(speakerId: string, nextName: string) {
+    if (!onUpdateSpeakerName) return;
+    setSavingSpeaker(true);
+    try {
+      await onUpdateSpeakerName(speakerId, nextName);
+      setEditingSpeakerId(null);
+      setSpeakerNameDraft('');
+    } finally {
+      setSavingSpeaker(false);
+    }
+  }
 
   return (
     <div className="min-h-screen px-4 py-6 sm:py-8 bg-[#FFF8F3]">
@@ -1168,13 +1188,128 @@ export function MeetingReportView({
               </div>
             )}
 
+            {report.speakers.length > 0 && (
+              <div className="px-4 py-3 border-b border-[#F3D8C8] bg-[#FFF1E6]/40 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#7A6256]">
+                    <Users className="w-3 h-3 text-[#E56B45]" />
+                    <span>Speakers ({report.speakers.length})</span>
+                  </span>
+                  {!readOnly && onUpdateSpeakerName && (
+                    <span className="text-[11px] text-[#9C8174]">Click a speaker to rename</span>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {report.speakers.map((spk) => {
+                    const effectiveName = getSpeakerDisplayName(spk);
+                    const hasCustomName = Boolean(spk.displayName?.trim());
+                    const badgeCls = getSpeakerBadgeClass(spk.label, spk.uncertain);
+
+                    if (!readOnly && onUpdateSpeakerName) {
+                      return (
+                        <button
+                          key={spk.id}
+                          type="button"
+                          onClick={() => {
+                            setEditingSpeakerId(spk.id);
+                            setSpeakerNameDraft(spk.displayName ?? '');
+                          }}
+                          aria-label={`Rename ${spk.label}`}
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium border transition-all hover:ring-1 hover:ring-[#F4845F]/50 ${badgeCls}`}
+                        >
+                          <span>{effectiveName}</span>
+                          {hasCustomName && (
+                            <span className="text-[10px] opacity-75">({spk.label})</span>
+                          )}
+                          <Pencil className="w-3 h-3 opacity-75" />
+                        </button>
+                      );
+                    }
+
+                    return (
+                      <span
+                        key={spk.id}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium border ${badgeCls}`}
+                      >
+                        <span>{effectiveName}</span>
+                        {hasCustomName && (
+                          <span className="text-[10px] opacity-75">({spk.label})</span>
+                        )}
+                      </span>
+                    );
+                  })}
+                </div>
+
+                {!readOnly && onUpdateSpeakerName && editingSpeaker && (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void saveSpeakerName(editingSpeaker.id, speakerNameDraft);
+                    }}
+                    className="rounded-lg bg-[#FFFDFB] border border-[#F3D8C8] p-2.5 flex flex-wrap items-center gap-2 shadow-sm shadow-[#E8C5B0]/20"
+                  >
+                    <input
+                      type="text"
+                      value={speakerNameDraft}
+                      onChange={(e) => setSpeakerNameDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') {
+                          setEditingSpeakerId(null);
+                          setSpeakerNameDraft('');
+                        }
+                      }}
+                      placeholder={`Name for ${editingSpeaker.label} (blank to reset)`}
+                      aria-label={`Speaker name for ${editingSpeaker.label}`}
+                      maxLength={60}
+                      autoFocus
+                      disabled={savingSpeaker}
+                      className="flex-1 min-w-[160px] rounded-md bg-[#FFF1E6]/70 border border-[#F3D8C8] px-2.5 py-1 text-xs text-[#2D1E17] placeholder:text-[#9C8174] focus:outline-none focus:border-[#F4845F]"
+                    />
+                    <button
+                      type="submit"
+                      disabled={savingSpeaker}
+                      className="px-2.5 py-1 rounded-md text-xs font-medium bg-[#F4845F] hover:bg-[#E56B45] disabled:opacity-50 text-white"
+                    >
+                      {savingSpeaker ? 'Saving…' : 'Save'}
+                    </button>
+                    {editingSpeaker.displayName && (
+                      <button
+                        type="button"
+                        disabled={savingSpeaker}
+                        onClick={() => void saveSpeakerName(editingSpeaker.id, '')}
+                        className="px-2 py-1 rounded-md text-xs text-[#7A6256] bg-[#FFF1E6] hover:bg-[#FFE5D4] border border-[#F3D8C8]"
+                      >
+                        Reset
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={savingSpeaker}
+                      onClick={() => {
+                        setEditingSpeakerId(null);
+                        setSpeakerNameDraft('');
+                      }}
+                      className="px-2 py-1 rounded-md text-xs text-[#7A6256] hover:text-[#2D1E17]"
+                    >
+                      Cancel
+                    </button>
+                  </form>
+                )}
+              </div>
+            )}
+
             <div className="vinxa-scroll p-4 max-h-[70vh] overflow-y-auto space-y-2.5">
               {report.transcript.length === 0 ? (
                 <p className="text-sm text-[#9C8174] p-2">No transcript segments available.</p>
               ) : (
                 report.transcript.map((seg) => {
                   const isHighlighted = highlightedId === seg.id;
-                  const badgeCls = getSpeakerBadgeClass(seg.speakerLabel, seg.speakerUncertain);
+                  const spk = seg.speakerId ? speakersById.get(seg.speakerId) : undefined;
+                  const badgeCls = getSpeakerBadgeClass(
+                    spk?.label ?? seg.speakerLabel,
+                    seg.speakerUncertain
+                  );
                   return (
                     <div
                       key={`${seg.stage}-${seg.id}`}
@@ -1193,7 +1328,7 @@ export function MeetingReportView({
                           {seg.id} · {formatDuration(seg.startMs)}–{formatDuration(seg.endMs)}
                         </span>
                         <span className={`px-2 py-0.5 rounded-md text-[11px] font-medium border ${badgeCls}`}>
-                          {seg.speakerLabel ?? 'Unassigned'}
+                          {seg.speakerLabel ?? (spk ? getSpeakerDisplayName(spk) : 'Unassigned')}
                           {seg.stage === 'live'
                             ? ' (live fallback)'
                             : seg.speakerUncertain

@@ -265,4 +265,83 @@ describe('SqliteMeetingStore', () => {
     expect(loaded?.notes?.actionItems[0].confirmedAt).toBeNull();
     reopened.close();
   });
+
+  it('safely migrates legacy Phase 6-11 SQLite DBs missing speakers.display_name', async () => {
+    const dbPath = await makeDbPath();
+
+    const legacyDb = new DatabaseSync(dbPath);
+    legacyDb.exec(`
+      CREATE TABLE meetings (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        source TEXT NOT NULL,
+        language TEXT NOT NULL DEFAULT 'auto',
+        bookmarks_json TEXT NOT NULL DEFAULT '[]',
+        status TEXT NOT NULL,
+        processing_stage TEXT,
+        processing_error TEXT,
+        retry_count INTEGER NOT NULL DEFAULT 0,
+        started_at INTEGER NOT NULL,
+        ended_at INTEGER,
+        duration_ms INTEGER NOT NULL DEFAULT 0,
+        audio_path TEXT,
+        audio_mime_type TEXT,
+        audio_deleted_at INTEGER,
+        share_token TEXT UNIQUE,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE TABLE speakers (
+        id TEXT PRIMARY KEY,
+        meeting_id TEXT NOT NULL,
+        label TEXT NOT NULL,
+        uncertain INTEGER NOT NULL DEFAULT 0,
+        FOREIGN KEY (meeting_id) REFERENCES meetings(id) ON DELETE CASCADE
+      );
+      CREATE TABLE transcript_segments (
+        pk TEXT PRIMARY KEY,
+        id TEXT NOT NULL,
+        meeting_id TEXT NOT NULL,
+        stage TEXT NOT NULL,
+        seq_index INTEGER NOT NULL,
+        start_ms INTEGER NOT NULL,
+        end_ms INTEGER NOT NULL,
+        text TEXT NOT NULL,
+        speaker_id TEXT,
+        speaker_label TEXT,
+        speaker_uncertain INTEGER NOT NULL DEFAULT 0,
+        FOREIGN KEY (meeting_id) REFERENCES meetings(id) ON DELETE CASCADE,
+        FOREIGN KEY (speaker_id) REFERENCES speakers(id) ON DELETE SET NULL
+      );
+      INSERT INTO meetings (
+        id, title, source, status, started_at, duration_ms, created_at, updated_at
+      ) VALUES (
+        'legacy-spk-mtg', 'Pre-Phase-12 Call', 'microphone', 'completed', 1700000000000, 10000, 1700000000000, 1700000000000
+      );
+      INSERT INTO speakers (id, meeting_id, label, uncertain)
+      VALUES ('legacy-spk-1', 'legacy-spk-mtg', 'Speaker 1', 0);
+      INSERT INTO transcript_segments (
+        pk, id, meeting_id, stage, seq_index, start_ms, end_ms, text, speaker_id, speaker_label, speaker_uncertain
+      ) VALUES (
+        'legacy-spk-mtg:final:S1', 'S1', 'legacy-spk-mtg', 'final', 1, 0, 3000, 'Migrated segment.', 'legacy-spk-1', 'Speaker 1', 0
+      );
+    `);
+    legacyDb.close();
+
+    const upgraded = new SqliteMeetingStore(dbPath);
+    const beforeRename = await upgraded.getMeeting('legacy-spk-mtg');
+    expect(beforeRename?.speakers[0]).toMatchObject({
+      id: 'legacy-spk-1',
+      label: 'Speaker 1',
+      displayName: null,
+    });
+
+    const renamed = await upgraded.updateSpeakerName('legacy-spk-mtg', 'legacy-spk-1', 'Anvesh');
+    expect(renamed.ok).toBe(true);
+    if (renamed.ok) {
+      expect(renamed.meeting.speakers[0].displayName).toBe('Anvesh');
+      expect(renamed.meeting.finalSegments[0].speakerLabel).toBe('Anvesh');
+    }
+    upgraded.close();
+  });
 });

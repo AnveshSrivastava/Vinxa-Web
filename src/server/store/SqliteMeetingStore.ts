@@ -1,18 +1,19 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
-import type {
-  AudioSourceMode,
-  LiveTranscriptSegment,
-  MeetingActionItem,
-  MeetingBookmark,
-  MeetingDecision,
-  MeetingLanguage,
-  MeetingNotes,
-  MeetingStatus,
-  ProcessingStage,
-  Speaker,
-  TranscriptSegment,
-  UnresolvedIssue,
+import {
+  getSpeakerDisplayName,
+  type AudioSourceMode,
+  type LiveTranscriptSegment,
+  type MeetingActionItem,
+  type MeetingBookmark,
+  type MeetingDecision,
+  type MeetingLanguage,
+  type MeetingNotes,
+  type MeetingStatus,
+  type ProcessingStage,
+  type Speaker,
+  type TranscriptSegment,
+  type UnresolvedIssue,
 } from '../../shared/protocol.js';
 import { openDatabase } from '../db/sqlite.js';
 import {
@@ -24,6 +25,7 @@ import {
   type MeetingStore,
   type MergeTaskPackResult,
   type UpdateActionItemResult,
+  type UpdateSpeakerNameResult,
 } from './MeetingStore.js';
 
 interface MeetingRow {
@@ -50,6 +52,7 @@ interface MeetingRow {
 interface SpeakerRow {
   id: string;
   label: string;
+  display_name?: string | null;
   uncertain: number;
 }
 
@@ -104,7 +107,9 @@ export class SqliteMeetingStore implements MeetingStore {
 
   private hydrateRecord(row: MeetingRow): MeetingRecordInternal {
     const speakerRows = this.db
-      .prepare('SELECT id, label, uncertain FROM speakers WHERE meeting_id = ? ORDER BY rowid ASC')
+      .prepare(
+        'SELECT id, label, display_name, uncertain FROM speakers WHERE meeting_id = ? ORDER BY rowid ASC'
+      )
       .all(row.id) as unknown as SpeakerRow[];
 
     const segmentRows = this.db
@@ -127,12 +132,20 @@ export class SqliteMeetingStore implements MeetingStore {
     const speakers: Speaker[] = speakerRows.map((s) => ({
       id: s.id,
       label: s.label,
+      displayName: s.display_name ?? null,
       uncertain: Boolean(s.uncertain),
     }));
+    const speakerDisplayById = new Map(
+      speakers.map((s) => [s.id, getSpeakerDisplayName(s)])
+    );
 
     const liveSegments: TranscriptSegment[] = [];
     const finalSegments: TranscriptSegment[] = [];
     for (const seg of segmentRows) {
+      const resolvedLabel =
+        seg.speaker_id && speakerDisplayById.has(seg.speaker_id)
+          ? speakerDisplayById.get(seg.speaker_id)!
+          : (seg.speaker_label ?? undefined);
       const mapped: TranscriptSegment = {
         id: seg.id,
         seqIndex: seg.seq_index,
@@ -140,7 +153,7 @@ export class SqliteMeetingStore implements MeetingStore {
         endMs: seg.end_ms,
         text: seg.text,
         speakerId: seg.speaker_id ?? null,
-        speakerLabel: seg.speaker_label ?? undefined,
+        speakerLabel: resolvedLabel,
         speakerUncertain: Boolean(seg.speaker_uncertain),
         stage: seg.stage,
         isFinal: true,
@@ -364,6 +377,52 @@ export class SqliteMeetingStore implements MeetingStore {
     return { ok: true, mergedCount, skippedCount, meeting: refreshed! };
   }
 
+  async updateSpeakerName(
+    meetingId: string,
+    speakerId: string,
+    displayName: string
+  ): Promise<UpdateSpeakerNameResult> {
+    const now = Date.now();
+    const cleaned = displayName.trim();
+    const nextDisplayName = cleaned.length > 0 ? cleaned : null;
+
+    const status = this.runInTransaction<'OK' | 'MEETING_NOT_FOUND' | 'SPEAKER_NOT_FOUND'>(() => {
+      const meetingRow = this.db
+        .prepare('SELECT id FROM meetings WHERE id = ?')
+        .get(meetingId) as { id: string } | undefined;
+      if (!meetingRow) return 'MEETING_NOT_FOUND';
+
+      const speakerRow = this.db
+        .prepare('SELECT id, label FROM speakers WHERE id = ? AND meeting_id = ?')
+        .get(speakerId, meetingId) as { id: string; label: string } | undefined;
+      if (!speakerRow) return 'SPEAKER_NOT_FOUND';
+
+      const effectiveLabel = nextDisplayName ?? speakerRow.label;
+
+      this.db
+        .prepare('UPDATE speakers SET display_name = ? WHERE id = ? AND meeting_id = ?')
+        .run(nextDisplayName, speakerId, meetingId);
+
+      this.db
+        .prepare(
+          'UPDATE transcript_segments SET speaker_label = ? WHERE meeting_id = ? AND speaker_id = ?'
+        )
+        .run(effectiveLabel, meetingId, speakerId);
+
+      this.db
+        .prepare('UPDATE meetings SET updated_at = ? WHERE id = ?')
+        .run(now, meetingId);
+
+      return 'OK';
+    });
+
+    if (status === 'MEETING_NOT_FOUND') return { ok: false, reason: 'MEETING_NOT_FOUND' };
+    if (status === 'SPEAKER_NOT_FOUND') return { ok: false, reason: 'SPEAKER_NOT_FOUND' };
+
+    const refreshed = await this.getMeeting(meetingId);
+    return { ok: true, meeting: refreshed! };
+  }
+
   async upsertLiveSegment(meetingId: string, segment: LiveTranscriptSegment): Promise<void> {
     const exists = this.db
       .prepare('SELECT 1 FROM meetings WHERE id = ?')
@@ -469,10 +528,11 @@ export class SqliteMeetingStore implements MeetingStore {
       this.db.prepare('DELETE FROM speakers WHERE meeting_id = ?').run(meetingId);
 
       const insertSpeaker = this.db.prepare(
-        'INSERT INTO speakers (id, meeting_id, label, uncertain) VALUES (?, ?, ?, ?)'
+        'INSERT INTO speakers (id, meeting_id, label, display_name, uncertain) VALUES (?, ?, ?, ?, ?)'
       );
       for (const spk of params.speakers) {
-        insertSpeaker.run(spk.id, meetingId, spk.label, spk.uncertain ? 1 : 0);
+        const cleanedDisplay = spk.displayName?.trim() || null;
+        insertSpeaker.run(spk.id, meetingId, spk.label, cleanedDisplay, spk.uncertain ? 1 : 0);
       }
 
       const insertSeg = this.db.prepare(

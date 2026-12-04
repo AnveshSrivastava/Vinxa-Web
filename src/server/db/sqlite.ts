@@ -44,6 +44,7 @@ export function openDatabase(databasePath: string): DatabaseSync {
       id TEXT PRIMARY KEY,
       meeting_id TEXT NOT NULL,
       label TEXT NOT NULL,
+      display_name TEXT,
       uncertain INTEGER NOT NULL DEFAULT 0,
       FOREIGN KEY (meeting_id) REFERENCES meetings(id) ON DELETE CASCADE
     );
@@ -94,6 +95,15 @@ export function openDatabase(databasePath: string): DatabaseSync {
   }
   if (!existingCols.has('bookmarks_json')) {
     db.exec("ALTER TABLE meetings ADD COLUMN bookmarks_json TEXT NOT NULL DEFAULT '[]';");
+  }
+
+  const speakerCols = new Set(
+    (db.prepare('PRAGMA table_info(speakers);').all() as unknown as TableInfoColumn[]).map(
+      (c) => c.name
+    )
+  );
+  if (!speakerCols.has('display_name')) {
+    db.exec('ALTER TABLE speakers ADD COLUMN display_name TEXT;');
   }
 
   return db;

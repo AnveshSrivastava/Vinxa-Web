@@ -14,6 +14,7 @@
 | **9** | Live Moment Bookmarks & Multi-Language Capture | **APPROVED** | Live bookmarks (`bookmarks_json`), 7-language setup + Stage 1/2/3 propagation, safe `PRAGMA table_info` SQLite migrations, 43/43 tests, and Chrome `/`, `/meetings/:id`, & incognito `/s/:token` E2E passed and committed. |
 | **10** | Task Workflows, Commitments & Jira/ADO Webhook Export | **APPROVED** | Decision categories, By Owner / Copy Task Pack / Merge Task Pack, inline assign & Confirm Done, SSRF-safe Jira/ADO/Generic webhook export verified and committed. |
 | **11** | Scoped Cross-Meeting Q&A | **APPROVED** | Browser `localStorage`-scoped `POST /api/meetings/ask` with verified `[Meeting Title · S4]` deep-link jump highlighting verified and committed. |
+| **12** | Optional Speaker Labeling | **APPROVED** | Post-transcription `speakers.display_name` mapping in SQLite (`PRAGMA table_info` migration), `PATCH /api/meetings/:id/speakers/:speakerId`, inline rename/reset UI, action item quick-picks, and read-only `/s/:token` projection verified and committed. |
 
 ## Locked Architectural Decisions (Phase 0)
 

@@ -1,7 +1,8 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import type {
-  AudioSourceMode,
-  LiveTranscriptSegment,
+import {
+  getSpeakerDisplayName,
+  type AudioSourceMode,
+  type LiveTranscriptSegment,
   MeetingActionItem,
   MeetingBookmark,
   MeetingDto,
@@ -112,6 +113,10 @@ export type UpdateActionItemResult =
 export type MergeTaskPackResult =
   | { ok: true; mergedCount: number; skippedCount: number; meeting: MeetingRecordInternal }
   | { ok: false; reason: 'MEETING_NOT_FOUND' };
+
+export type UpdateSpeakerNameResult =
+  | { ok: true; meeting: MeetingRecordInternal }
+  | { ok: false; reason: 'MEETING_NOT_FOUND' | 'SPEAKER_NOT_FOUND' };
 
 export function applyActionItemPatchToItem(
   item: MeetingActionItem,
@@ -225,6 +230,11 @@ export interface MeetingStore {
     meetingId: string,
     incomingItems: readonly MeetingActionItem[]
   ): Promise<MergeTaskPackResult>;
+  updateSpeakerName(
+    meetingId: string,
+    speakerId: string,
+    displayName: string
+  ): Promise<UpdateSpeakerNameResult>;
   upsertLiveSegment(meetingId: string, segment: LiveTranscriptSegment): Promise<void>;
   markProcessingStarted(
     meetingId: string,
@@ -380,6 +390,35 @@ export class InMemoryMeetingStore implements MeetingStore {
     rec.notes = notes;
     rec.updatedAt = now;
     return { ok: true, mergedCount, skippedCount, meeting: structuredClone(rec) };
+  }
+
+  async updateSpeakerName(
+    meetingId: string,
+    speakerId: string,
+    displayName: string
+  ): Promise<UpdateSpeakerNameResult> {
+    const rec = this.records.get(meetingId);
+    if (!rec) return { ok: false, reason: 'MEETING_NOT_FOUND' };
+
+    const spk = rec.speakers.find((s) => s.id === speakerId);
+    if (!spk) return { ok: false, reason: 'SPEAKER_NOT_FOUND' };
+
+    const cleaned = displayName.trim();
+    spk.displayName = cleaned.length > 0 ? cleaned : null;
+    const effectiveLabel = getSpeakerDisplayName(spk);
+
+    for (const seg of rec.finalSegments) {
+      if (seg.speakerId === speakerId) {
+        seg.speakerLabel = effectiveLabel;
+      }
+    }
+    for (const seg of rec.liveSegments) {
+      if (seg.speakerId === speakerId) {
+        seg.speakerLabel = effectiveLabel;
+      }
+    }
+    rec.updatedAt = Date.now();
+    return { ok: true, meeting: structuredClone(rec) };
   }
 
   async upsertLiveSegment(meetingId: string, segment: LiveTranscriptSegment): Promise<void> {

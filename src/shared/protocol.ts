@@ -60,7 +60,15 @@ export interface LiveTranscriptSegment {
 export interface Speaker {
   id: string;
   label: string;
+  displayName?: string | null;
   uncertain: boolean;
+}
+
+export function getSpeakerDisplayName(
+  speaker: Pick<Speaker, 'label' | 'displayName'>
+): string {
+  const custom = speaker.displayName?.trim();
+  return custom || speaker.label;
 }
 
 export interface TranscriptSegment {
