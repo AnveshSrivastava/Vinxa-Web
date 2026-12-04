@@ -4,8 +4,8 @@
 |---|---|---|---|
 | **0** | Product Discovery & Architecture Lock | **APPROVED** | Lean docs & architecture locked and committed. |
 | **1** | Environment & Gemini Integration Validation | **APPROVED** | Live (`v1beta`), Batch (`v1alpha`), Structured JSON (`gemini-3.5-flash`), and error tests passed and committed. |
-| **2** | Audio Capture Engine | **PROPOSED** | Phase 2 proposal submitted for approval. |
-| **3** | Real-Time Transcription | NOT STARTED | — |
+| **2** | Audio Capture Engine | **APPROVED** | Mic/Tab `AudioCaptureEngine`, `AudioWorklet` 16kHz PCM pipeline, `MediaRecorder` preservation, 9 unit tests + Chrome headless smoke test passed and committed. |
+| **3** | Real-Time Transcription | **PROPOSED** | Phase 3 proposal submitted for approval. |
 | **4** | Final Transcription Enrichment | NOT STARTED | — |
 | **5** | Meeting Intelligence | NOT STARTED | — |
 | **6** | Persistence & Sharing | NOT STARTED | — |
