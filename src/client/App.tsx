@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Mic, Monitor, Pause, Play, Square, AlertCircle, RotateCw, Share2, Copy } from 'lucide-react';
+import { AlertCircle } from 'lucide-react';
 import { AudioCaptureEngine } from '../audio/AudioCaptureEngine';
 import type { AudioSourceMode, CaptureStatus, RecordedAudioResult } from '../audio/types';
 import type {
@@ -9,14 +9,13 @@ import type {
   ShareLinkResponse,
 } from '../shared/protocol';
 import { LiveTranscriptionClient } from '../transcription/LiveTranscriptionClient';
+import { LandingSetupView } from './components/LandingSetupView';
+import { MeetingReportView } from './components/MeetingReportView';
+import { ProcessingView } from './components/ProcessingView';
+import { RecordingView } from './components/RecordingView';
 import { SharedReportView } from './SharedReportView';
 
-function formatDuration(ms: number): string {
-  const totalSec = Math.floor(ms / 1000);
-  const mins = String(Math.floor(totalSec / 60)).padStart(2, '0');
-  const secs = String(totalSec % 60).padStart(2, '0');
-  return `${mins}:${secs}`;
-}
+type ActiveScreen = 'setup' | 'recording' | 'processing' | 'report';
 
 export function App() {
   const shareMatch = window.location.pathname.match(/^\/s\/([^/]+)$/);
@@ -32,68 +31,67 @@ function OwnerWorkspaceView() {
   const liveClientRef = useRef<LiveTranscriptionClient | null>(null);
   const activeMeetingIdRef = useRef<string | null>(null);
 
+  const [screen, setScreen] = useState<ActiveScreen>('setup');
+  const [titleInput, setTitleInput] = useState('Product & Engineering Sync');
   const [source, setSource] = useState<AudioSourceMode>('microphone');
-  const [status, setStatus] = useState<CaptureStatus>('idle');
+  const [captureStatus, setCaptureStatus] = useState<CaptureStatus>('idle');
   const [elapsedMs, setElapsedMs] = useState(0);
   const [rmsLevel, setRmsLevel] = useState(0);
-  const [pcmChunks, setPcmChunks] = useState(0);
-  const [pcmBytes, setPcmBytes] = useState(0);
-  const [sampleRate, setSampleRate] = useState<number | null>(null);
-  const [mimeType, setMimeType] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
-  const [recorded, setRecorded] = useState<RecordedAudioResult | null>(null);
-  const [playbackUrl, setPlaybackUrl] = useState<string | null>(null);
 
   const [liveState, setLiveState] = useState<LiveConnectionState>('idle');
   const [liveDetail, setLiveDetail] = useState<string | null>(null);
-  const [segments, setSegments] = useState<LiveTranscriptSegment[]>([]);
+  const [liveSegments, setLiveSegments] = useState<LiveTranscriptSegment[]>([]);
   const [interimText, setInterimText] = useState('');
 
   const [meeting, setMeeting] = useState<MeetingDto | null>(null);
-  const [isEnriching, setIsEnriching] = useState(false);
-  const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [loadingInitial, setLoadingInitial] = useState(false);
+  const [initialNotFound, setInitialNotFound] = useState<string | null>(null);
+  const [isProcessing, setIsProcessing] = useState(false);
+  const [processingStep, setProcessingStep] = useState('Diarizing speakers & generating notes…');
+  const [isBusyAction, setIsBusyAction] = useState(false);
   const [sharePath, setSharePath] = useState<string | null>(null);
-  const [copiedShare, setCopiedShare] = useState(false);
-
-  useEffect(() => {
-    if (!recorded) {
-      setPlaybackUrl(null);
-      return;
-    }
-    const url = URL.createObjectURL(recorded.blob);
-    setPlaybackUrl(url);
-    return () => {
-      URL.revokeObjectURL(url);
-    };
-  }, [recorded]);
-
-  useEffect(() => {
-    if (status !== 'recording') return;
-    const timer = window.setInterval(() => {
-      if (engineRef.current) {
-        setElapsedMs(engineRef.current.getElapsedMs());
-      }
-    }, 200);
-    return () => window.clearInterval(timer);
-  }, [status]);
 
   useEffect(() => {
     const pathMatch = window.location.pathname.match(/^\/meetings\/([A-Za-z0-9_-]+)$/);
     const params = new URLSearchParams(window.location.search);
     const initialId = pathMatch?.[1] ?? params.get('meetingId');
     if (!initialId) return;
+
+    setLoadingInitial(true);
     void fetch(`/api/meetings/${encodeURIComponent(initialId)}`)
       .then(async (r) => {
-        if (!r.ok) return;
+        if (!r.ok) {
+          setInitialNotFound('This meeting report could not be found.');
+          return;
+        }
         const data = (await r.json()) as MeetingDto;
         setMeeting(data);
+        setTitleInput(data.title);
+        setSource(data.source);
         if (data.shareToken) {
           setSharePath(`/s/${data.shareToken}`);
         }
+        setScreen('report');
       })
-      .catch(() => {});
+      .catch(() => {
+        setInitialNotFound('Failed to load meeting report.');
+      })
+      .finally(() => {
+        setLoadingInitial(false);
+      });
   }, []);
+
+  useEffect(() => {
+    if (captureStatus !== 'recording') return;
+    const timer = window.setInterval(() => {
+      if (engineRef.current) {
+        setElapsedMs(engineRef.current.getElapsedMs());
+      }
+    }, 200);
+    return () => window.clearInterval(timer);
+  }, [captureStatus]);
 
   useEffect(() => {
     return () => {
@@ -102,14 +100,13 @@ function OwnerWorkspaceView() {
     };
   }, []);
 
-  const isActive =
-    status === 'requesting_permission' ||
-    status === 'recording' ||
-    status === 'paused' ||
-    status === 'stopping';
+  async function uploadAndProcess(meetingId: string, result: RecordedAudioResult) {
+    setScreen('processing');
+    setIsProcessing(true);
+    setProcessingStep('Uploading audio & running speaker transcription…');
+    setErrorMsg(null);
+    setNoticeMsg(null);
 
-  async function uploadAndEnrich(meetingId: string, result: RecordedAudioResult) {
-    setIsEnriching(true);
     try {
       const form = new FormData();
       form.append('audio', result.blob, `recording-${meetingId}.webm`);
@@ -124,167 +121,86 @@ function OwnerWorkspaceView() {
 
       if (!res.ok) {
         if (data.meeting) setMeeting(data.meeting);
-        setNoticeMsg(
-          `Batch enrichment failed: ${data.error ?? 'Unknown error'}. Live transcript (if any) and audio were retained for retry.`
-        );
-      } else {
-        setMeeting(data);
+        setErrorMsg(data.error ?? 'Meeting processing failed.');
+        setIsProcessing(false);
+        return;
       }
-    } catch (err) {
-      setNoticeMsg(
-        `Upload/enrichment request failed: ${err instanceof Error ? err.message : String(err)}`
-      );
-    } finally {
-      setIsEnriching(false);
-    }
-  }
 
-  async function handleRetryEnrichment() {
-    if (!meeting) return;
-    setIsEnriching(true);
-    setNoticeMsg(null);
-    try {
-      const res = await fetch(`/api/meetings/${encodeURIComponent(meeting.id)}/retry`, {
-        method: 'POST',
-      });
-      const data = (await res.json()) as MeetingDto & { error?: string; meeting?: MeetingDto };
-      if (!res.ok) {
-        if (data.meeting) setMeeting(data.meeting);
-        setNoticeMsg(`Retry failed: ${data.error ?? 'Unknown error'}`);
-      } else {
-        setMeeting(data);
-      }
+      setMeeting(data);
+      if (data.shareToken) setSharePath(`/s/${data.shareToken}`);
+      setIsProcessing(false);
+      setScreen('report');
     } catch (err) {
-      setNoticeMsg(`Retry request failed: ${err instanceof Error ? err.message : String(err)}`);
-    } finally {
-      setIsEnriching(false);
+      setErrorMsg(err instanceof Error ? err.message : 'Upload or processing failed.');
+      setIsProcessing(false);
     }
-  }
-
-  async function handleReanalyze() {
-    if (!meeting) return;
-    setIsAnalyzing(true);
-    setNoticeMsg(null);
-    try {
-      const res = await fetch(`/api/meetings/${encodeURIComponent(meeting.id)}/analyze`, {
-        method: 'POST',
-      });
-      const data = (await res.json()) as MeetingDto & { error?: string; meeting?: MeetingDto };
-      if (!res.ok) {
-        if (data.meeting) setMeeting(data.meeting);
-        setNoticeMsg(`Analysis failed: ${data.error ?? 'Unknown error'}`);
-      } else {
-        setMeeting(data);
-      }
-    } catch (err) {
-      setNoticeMsg(`Analysis request failed: ${err instanceof Error ? err.message : String(err)}`);
-    } finally {
-      setIsAnalyzing(false);
-    }
-  }
-
-  async function handleGenerateShare() {
-    if (!meeting) return;
-    setCopiedShare(false);
-    try {
-      const res = await fetch(`/api/meetings/${encodeURIComponent(meeting.id)}/share`, {
-        method: 'POST',
-      });
-      if (!res.ok) {
-        throw new Error(`Share failed (${res.status})`);
-      }
-      const data = (await res.json()) as ShareLinkResponse;
-      setSharePath(data.sharePath);
-      setMeeting((prev) => (prev ? { ...prev, shareToken: data.shareToken } : prev));
-    } catch (err) {
-      setNoticeMsg(`Share link generation failed: ${err instanceof Error ? err.message : String(err)}`);
-    }
-  }
-
-  async function handleCopyShareUrl() {
-    if (!sharePath) return;
-    const fullUrl = `${window.location.origin}${sharePath}`;
-    await navigator.clipboard?.writeText(fullUrl).catch(() => {});
-    setCopiedShare(true);
   }
 
   async function handleStart() {
     setErrorMsg(null);
     setNoticeMsg(null);
-    setRecorded(null);
-    setPcmChunks(0);
-    setPcmBytes(0);
     setElapsedMs(0);
-    setSegments([]);
+    setLiveSegments([]);
     setInterimText('');
     setLiveDetail(null);
     setMeeting(null);
     setSharePath(null);
-    setCopiedShare(false);
 
     liveClientRef.current?.dispose();
     await engineRef.current?.dispose();
 
-    let meetingId: string;
+    const cleanTitle = titleInput.trim() || 'Untitled Meeting';
+    let created: MeetingDto;
     try {
       const res = await fetch('/api/meetings', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title: 'Phase 4 Test Meeting', source }),
+        body: JSON.stringify({ title: cleanTitle, source }),
       });
       if (!res.ok) {
-        throw new Error(`Failed to initialize meeting (${res.status})`);
+        throw new Error(`Unable to initialize meeting (${res.status}).`);
       }
-      const created = (await res.json()) as MeetingDto;
-      meetingId = created.id;
+      created = (await res.json()) as MeetingDto;
       setMeeting(created);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to create meeting session');
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to start meeting session.');
       return;
     }
 
-    activeMeetingIdRef.current = meetingId;
+    activeMeetingIdRef.current = created.id;
 
-    const liveClient = new LiveTranscriptionClient(meetingId, {
+    const liveClient = new LiveTranscriptionClient(created.id, {
       onStateChange: (next, detail) => {
         setLiveState(next);
         setLiveDetail(detail ?? null);
       },
-      onInterim: (text) => {
-        setInterimText(text);
-      },
-      onSegmentsChange: (nextSegments) => {
-        setSegments(nextSegments);
-      },
-      onError: (msg) => {
-        setLiveDetail(msg);
-      },
+      onInterim: (text) => setInterimText(text),
+      onSegmentsChange: (segs) => setLiveSegments(segs),
+      onError: (msg) => setLiveDetail(msg),
     });
     liveClientRef.current = liveClient;
 
     const engine = new AudioCaptureEngine({
-      onStatusChange: (next) => setStatus(next),
+      onStatusChange: (next) => setCaptureStatus(next),
       onLevel: (rms) => setRmsLevel(rms),
       onPcmChunk: (chunk, tMs) => {
-        setPcmChunks((c) => c + 1);
-        setPcmBytes((b) => b + chunk.byteLength);
         setElapsedMs(tMs);
         liveClient.sendPcmChunk(chunk, tMs);
       },
       onError: (err) => {
-        setErrorMsg(`[${err.code}] ${err.message}`);
+        setErrorMsg(err.message);
       },
       onStopped: (result) => {
         setElapsedMs(result.durationMs);
-        setRecorded(result);
         setInterimText('');
         liveClient.stop();
         if (result.stoppedReason === 'track_ended') {
-          setNoticeMsg('Audio source stopped externally (e.g., "Stop sharing"). Recording was preserved cleanly.');
+          setNoticeMsg('Tab sharing stopped externally — your recording was preserved.');
         }
         const id = activeMeetingIdRef.current;
-        if (id && result.sizeBytes >= 100) {
-          void uploadAndEnrich(id, result);
+        if (id) {
+          window.history.pushState({}, '', `/meetings/${id}`);
+          void uploadAndProcess(id, result);
         }
       },
     });
@@ -292,11 +208,11 @@ function OwnerWorkspaceView() {
     engineRef.current = engine;
     try {
       await engine.start(source);
-      setSampleRate(engine.getSampleRate());
-      setMimeType(engine.getActiveMimeType());
       liveClient.connect();
+      setScreen('recording');
     } catch {
       liveClient.dispose();
+      setScreen('setup');
     }
   }
 
@@ -322,327 +238,216 @@ function OwnerWorkspaceView() {
     }
   }
 
-  const levelPct = Math.min(100, Math.round(rmsLevel * 450));
+  async function handleRetryEnrichment() {
+    if (!meeting) return;
+    setScreen('processing');
+    setIsProcessing(true);
+    setProcessingStep('Retrying speaker transcription & intelligence…');
+    setErrorMsg(null);
+    try {
+      const res = await fetch(`/api/meetings/${encodeURIComponent(meeting.id)}/retry`, {
+        method: 'POST',
+      });
+      const data = (await res.json()) as MeetingDto & { error?: string; meeting?: MeetingDto };
+      if (!res.ok) {
+        if (data.meeting) setMeeting(data.meeting);
+        setErrorMsg(data.error ?? 'Retry failed.');
+        setIsProcessing(false);
+        return;
+      }
+      setMeeting(data);
+      setIsProcessing(false);
+      setScreen('report');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Retry request failed.');
+      setIsProcessing(false);
+    }
+  }
+
+  async function handleReanalyze() {
+    if (!meeting) return;
+    setIsBusyAction(true);
+    setNoticeMsg(null);
+    try {
+      const res = await fetch(`/api/meetings/${encodeURIComponent(meeting.id)}/analyze`, {
+        method: 'POST',
+      });
+      const data = (await res.json()) as MeetingDto & { error?: string; meeting?: MeetingDto };
+      if (!res.ok) {
+        if (data.meeting) setMeeting(data.meeting);
+        setNoticeMsg(data.error ?? 'Analysis failed.');
+      } else {
+        setMeeting(data);
+      }
+    } catch (err) {
+      setNoticeMsg(err instanceof Error ? err.message : 'Analysis request failed.');
+    } finally {
+      setIsBusyAction(false);
+    }
+  }
+
+  async function handleSaveTitle(nextTitle: string) {
+    if (!meeting) return;
+    const res = await fetch(`/api/meetings/${encodeURIComponent(meeting.id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: nextTitle }),
+    });
+    if (res.ok) {
+      const updated = (await res.json()) as MeetingDto;
+      setMeeting(updated);
+      setTitleInput(updated.title);
+    }
+  }
+
+  async function handleToggleActionItem(itemId: string, nextStatus: 'pending' | 'completed') {
+    if (!meeting) return;
+    const res = await fetch(
+      `/api/meetings/${encodeURIComponent(meeting.id)}/action-items/${encodeURIComponent(itemId)}`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: nextStatus }),
+      }
+    );
+    if (res.ok) {
+      const updated = (await res.json()) as MeetingDto;
+      setMeeting(updated);
+    }
+  }
+
+  async function handleGenerateShare() {
+    if (!meeting) return;
+    setIsBusyAction(true);
+    setNoticeMsg(null);
+    try {
+      const res = await fetch(`/api/meetings/${encodeURIComponent(meeting.id)}/share`, {
+        method: 'POST',
+      });
+      if (!res.ok) throw new Error(`Share failed (${res.status})`);
+      const data = (await res.json()) as ShareLinkResponse;
+      setSharePath(data.sharePath);
+      setMeeting((prev) => (prev ? { ...prev, shareToken: data.shareToken } : prev));
+    } catch (err) {
+      setNoticeMsg(err instanceof Error ? err.message : 'Failed to generate share link.');
+    } finally {
+      setIsBusyAction(false);
+    }
+  }
+
+  function handleResetToNewMeeting() {
+    liveClientRef.current?.dispose();
+    void engineRef.current?.dispose();
+    activeMeetingIdRef.current = null;
+    setMeeting(null);
+    setSharePath(null);
+    setErrorMsg(null);
+    setNoticeMsg(null);
+    setCaptureStatus('idle');
+    setElapsedMs(0);
+    setLiveSegments([]);
+    setInterimText('');
+    window.history.pushState({}, '', '/');
+    setScreen('setup');
+  }
+
+  if (loadingInitial) {
+    return (
+      <div className="min-h-screen flex items-center justify-center px-4">
+        <div className="rounded-2xl bg-[#111827] border border-slate-800 px-6 py-5 text-sm text-slate-300">
+          Loading meeting report…
+        </div>
+      </div>
+    );
+  }
+
+  if (initialNotFound) {
+    return (
+      <div className="min-h-screen flex items-center justify-center px-4">
+        <div className="w-full max-w-md rounded-2xl bg-[#111827] border border-rose-500/30 p-6 space-y-4">
+          <div className="flex items-start gap-3 text-rose-200">
+            <AlertCircle className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <h1 className="text-base font-semibold text-slate-100">Meeting Not Found</h1>
+              <p className="text-sm text-slate-400">{initialNotFound}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setInitialNotFound(null);
+              handleResetToNewMeeting();
+            }}
+            className="rounded-xl bg-indigo-500 hover:bg-indigo-400 px-4 py-2 text-sm font-medium text-white"
+          >
+            Start a New Meeting
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (screen === 'recording') {
+    return (
+      <RecordingView
+        title={titleInput.trim() || 'Untitled Meeting'}
+        source={source}
+        status={captureStatus}
+        elapsedMs={elapsedMs}
+        rmsLevel={rmsLevel}
+        liveState={liveState}
+        liveDetail={liveDetail}
+        segments={liveSegments}
+        interimText={interimText}
+        onPause={handlePause}
+        onResume={handleResume}
+        onStop={() => void handleStop()}
+      />
+    );
+  }
+
+  if (screen === 'processing') {
+    return (
+      <ProcessingView
+        title={meeting?.title ?? (titleInput.trim() || 'Untitled Meeting')}
+        isProcessing={isProcessing}
+        stepLabel={processingStep}
+        errorMsg={errorMsg}
+        meeting={meeting}
+        onRetryEnrichment={() => void handleRetryEnrichment()}
+        onViewPartialReport={() => setScreen('report')}
+        onNewMeeting={handleResetToNewMeeting}
+      />
+    );
+  }
+
+  if (screen === 'report' && meeting) {
+    return (
+      <MeetingReportView
+        report={meeting}
+        readOnly={false}
+        sharePath={sharePath}
+        isBusy={isBusyAction}
+        noticeMsg={noticeMsg}
+        onSaveTitle={handleSaveTitle}
+        onToggleActionItem={handleToggleActionItem}
+        onReanalyze={handleReanalyze}
+        onRetryEnrichment={handleRetryEnrichment}
+        onGenerateShare={handleGenerateShare}
+        onNewMeeting={handleResetToNewMeeting}
+      />
+    );
+  }
 
   return (
-    <main className="container">
-      <section className="card">
-        <h1>Vinxa Web — Phase 5 Meeting Intelligence Verification</h1>
-        <p className="muted">
-          Captures audio, streams live transcription, runs speaker-aware batch transcription, and generates evidence-linked meeting intelligence.
-        </p>
-      </section>
-
-      <section className="card">
-        <div className="row" style={{ marginBottom: 14 }}>
-          <button
-            type="button"
-            className={source === 'microphone' ? 'active' : ''}
-            disabled={isActive || isEnriching}
-            onClick={() => setSource('microphone')}
-          >
-            <Mic size={16} /> Microphone
-          </button>
-          <button
-            type="button"
-            className={source === 'tab' ? 'active' : ''}
-            disabled={isActive || isEnriching}
-            onClick={() => setSource('tab')}
-          >
-            <Monitor size={16} /> Browser Tab
-          </button>
-        </div>
-
-        <div className="row">
-          <button
-            type="button"
-            className="primary"
-            disabled={isActive || isEnriching}
-            onClick={() => void handleStart()}
-          >
-            <Play size={16} /> Start Capture
-          </button>
-          <button type="button" disabled={status !== 'recording'} onClick={handlePause}>
-            <Pause size={16} /> Pause
-          </button>
-          <button type="button" disabled={status !== 'paused'} onClick={handleResume}>
-            <Play size={16} /> Resume
-          </button>
-          <button
-            type="button"
-            className="danger"
-            disabled={status !== 'recording' && status !== 'paused'}
-            onClick={() => void handleStop()}
-          >
-            <Square size={16} /> Stop
-          </button>
-        </div>
-
-        <div className="meter-track" aria-label="Input audio level">
-          <div className="meter-fill" style={{ width: `${levelPct}%` }} />
-        </div>
-
-        <div className="stats">
-          <div className="stat">
-            <strong>Status</strong>
-            <span>{isEnriching ? 'enriching' : status}</span>
-          </div>
-          <div className="stat">
-            <strong>Active Duration</strong>
-            <span>{formatDuration(elapsedMs)}</span>
-          </div>
-          <div className="stat">
-            <strong>16kHz PCM Chunks</strong>
-            <span>
-              {pcmChunks} ({(pcmBytes / 1024).toFixed(1)} KB)
-            </span>
-          </div>
-          <div className="stat">
-            <strong>Native Rate / Codec</strong>
-            <span>
-              {sampleRate ? `${sampleRate} Hz` : '—'} / {mimeType || '—'}
-            </span>
-          </div>
-        </div>
-      </section>
-
-      <section className="card">
-        <div className="row" style={{ justifyContent: 'space-between' }}>
-          <h2 style={{ margin: 0, fontSize: 16 }}>Live Transcript (Stage 1)</h2>
-          <span className={`badge ${liveState}`}>WS: {liveState}</span>
-        </div>
-        {liveState === 'degraded' && (
-          <div className="notice" style={{ marginTop: 10 }} role="status">
-            Live transcription unavailable ({liveDetail ?? 'connection lost'}) — audio recording continues normally.
-          </div>
-        )}
-        <div className="transcript-box" aria-live="polite">
-          {segments.length === 0 && !interimText && (
-            <p className="muted">
-              {status === 'recording' ? 'Listening for speech...' : 'Start capture to view live transcription.'}
-            </p>
-          )}
-          {segments.map((seg) => (
-            <div key={seg.id} className="transcript-line">
-              <span className="transcript-ts">
-                [{formatDuration(seg.startMs)}] {seg.id}
-              </span>
-              <span>{seg.text}</span>
-            </div>
-          ))}
-          {interimText && (
-            <div className="transcript-interim">
-              <span className="transcript-ts">[live]</span>
-              {interimText}
-            </div>
-          )}
-        </div>
-      </section>
-
-      {errorMsg && (
-        <div className="alert row" role="alert">
-          <AlertCircle size={18} />
-          <span>{errorMsg}</span>
-        </div>
-      )}
-
-      {noticeMsg && (
-        <div className="notice" role="status">
-          {noticeMsg}
-        </div>
-      )}
-
-      {meeting && (isEnriching || meeting.status === 'completed' || meeting.status === 'partial' || meeting.status === 'failed') && (
-        <section className="card">
-          <div className="row" style={{ justifyContent: 'space-between' }}>
-            <h2 style={{ margin: 0, fontSize: 16 }}>
-              Final Enriched Transcript (Stage 2) — {meeting.status}
-            </h2>
-            {meeting.canRetry && (
-              <button
-                type="button"
-                disabled={isEnriching}
-                onClick={() => void handleRetryEnrichment()}
-              >
-                <RotateCw size={15} /> Retry Enrichment
-              </button>
-            )}
-          </div>
-          {isEnriching && <p className="muted">Uploading and processing audio with Gemini batch transcription...</p>}
-          {!isEnriching && meeting.processingError && (
-            <p className="muted" style={{ color: '#991b1b', marginTop: 6 }}>
-              Error: {meeting.processingError} (Retry count: {meeting.retryCount})
-            </p>
-          )}
-          {meeting.audioDeletedAt && (
-            <p className="muted" style={{ marginTop: 4 }}>
-              Temporary audio cleaned up automatically after processing.
-            </p>
-          )}
-          <div className="transcript-box">
-            {meeting.transcript.length === 0 && (
-              <p className="muted">No finalized segments available yet.</p>
-            )}
-            {meeting.transcript.map((seg) => (
-              <div key={`${seg.stage}-${seg.id}`} className="transcript-line">
-                <span className="transcript-ts">
-                  [{formatDuration(seg.startMs)}–{formatDuration(seg.endMs)}] {seg.id}
-                </span>
-                <span className={`speaker-pill ${seg.speakerUncertain ? 'uncertain' : ''}`}>
-                  {seg.speakerLabel ?? 'Unassigned'}
-                  {seg.stage === 'live' ? ' (live fallback)' : seg.speakerUncertain ? ' (uncertain)' : ''}
-                </span>
-                <span>{seg.text}</span>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {meeting && (meeting.notes || meeting.canAnalyze) && (
-        <section className="card">
-          <div className="row" style={{ justifyContent: 'space-between' }}>
-            <h2 style={{ margin: 0, fontSize: 16 }}>Meeting Intelligence (Stage 3)</h2>
-            <div className="row">
-              {meeting.canAnalyze && (
-                <button
-                  type="button"
-                  disabled={isEnriching || isAnalyzing}
-                  onClick={() => void handleReanalyze()}
-                >
-                  <RotateCw size={15} /> {isAnalyzing ? 'Analyzing...' : 'Re-run Analysis'}
-                </button>
-              )}
-              <button
-                type="button"
-                className="primary"
-                disabled={isEnriching || isAnalyzing}
-                onClick={() => void handleGenerateShare()}
-              >
-                <Share2 size={15} /> {sharePath ? 'Share Link Ready' : 'Generate Share Link'}
-              </button>
-            </div>
-          </div>
-
-          {sharePath && (
-            <div className="notice" style={{ marginTop: 10 }} role="note">
-              <div style={{ marginBottom: 6 }}>
-                Anyone with this link can view this report in read-only mode:
-              </div>
-              <div className="row">
-                <a href={sharePath} target="_blank" rel="noreferrer">
-                  {window.location.origin}{sharePath}
-                </a>
-                <button type="button" onClick={() => void handleCopyShareUrl()}>
-                  <Copy size={14} /> {copiedShare ? 'Copied' : 'Copy Link'}
-                </button>
-              </div>
-            </div>
-          )}
-
-          {!meeting.notes && (
-            <p className="muted" style={{ marginTop: 8 }}>
-              No meeting notes generated yet. Click Re-run Analysis to extract summary, decisions, and action items.
-            </p>
-          )}
-
-          {meeting.notes && (
-            <>
-              <div className="notes-section">
-                <h3>Summary</h3>
-                <p className="muted" style={{ color: '#0f172a' }}>{meeting.notes.summary}</p>
-              </div>
-
-              <div className="notes-section">
-                <h3>Key Points</h3>
-                <ul className="notes-list">
-                  {meeting.notes.keyPoints.map((kp, i) => (
-                    <li key={i}>{kp}</li>
-                  ))}
-                </ul>
-              </div>
-
-              <div className="notes-section">
-                <h3>Confirmed Decisions ({meeting.notes.decisions.length})</h3>
-                {meeting.notes.decisions.length === 0 ? (
-                  <p className="muted">No confirmed decisions extracted.</p>
-                ) : (
-                  <ul className="notes-list">
-                    {meeting.notes.decisions.map((d) => (
-                      <li key={d.id}>
-                        <span className={`badge ${d.verified ? 'verified' : 'unverified'}`} style={{ marginRight: 6 }}>
-                          {d.verified ? 'Verified' : 'Unverified'}
-                        </span>
-                        <strong>{d.title}:</strong> {d.description}
-                        {d.evidenceSegmentIds.map((segId) => (
-                          <span key={segId} className="evidence-tag">{segId}</span>
-                        ))}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-
-              <div className="notes-section">
-                <h3>Action Items ({meeting.notes.actionItems.length})</h3>
-                {meeting.notes.actionItems.length === 0 ? (
-                  <p className="muted">No action items extracted.</p>
-                ) : (
-                  <ul className="notes-list">
-                    {meeting.notes.actionItems.map((a) => (
-                      <li key={a.id}>
-                        <span className={`badge ${a.verified ? 'verified' : 'unverified'}`} style={{ marginRight: 6 }}>
-                          {a.verified ? 'Verified' : 'Unverified'}
-                        </span>
-                        {a.task} — <strong>Owner:</strong> {a.assignee ?? 'Unassigned'} ·{' '}
-                        <strong>Due:</strong> {a.deadline ?? 'No deadline'}
-                        {a.evidenceSegmentIds.map((segId) => (
-                          <span key={segId} className="evidence-tag">{segId}</span>
-                        ))}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-
-              <div className="notes-section">
-                <h3>Unresolved Issues ({meeting.notes.unresolvedIssues.length})</h3>
-                {meeting.notes.unresolvedIssues.length === 0 ? (
-                  <p className="muted">None.</p>
-                ) : (
-                  <ul className="notes-list">
-                    {meeting.notes.unresolvedIssues.map((u) => (
-                      <li key={u.id}>
-                        <span className={`badge ${u.verified ? 'verified' : 'unverified'}`} style={{ marginRight: 6 }}>
-                          {u.verified ? 'Verified' : 'Unverified'}
-                        </span>
-                        {u.issue}
-                        {u.evidenceSegmentIds.map((segId) => (
-                          <span key={segId} className="evidence-tag">{segId}</span>
-                        ))}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            </>
-          )}
-        </section>
-      )}
-
-      {recorded && playbackUrl && (
-        <section className="card">
-          <h2 style={{ margin: '0 0 8px', fontSize: 16 }}>Preserved Recording Output</h2>
-          <p className="muted">
-            Source: <strong>{recorded.source}</strong> · Duration:{' '}
-            <strong>{(recorded.durationMs / 1000).toFixed(2)}s</strong> · Size:{' '}
-            <strong>{(recorded.sizeBytes / 1024).toFixed(1)} KB</strong> · MIME:{' '}
-            <strong>{recorded.mimeType}</strong> · Stop Reason:{' '}
-            <strong>{recorded.stoppedReason}</strong>
-          </p>
-          <audio controls src={playbackUrl} />
-        </section>
-      )}
-    </main>
+    <LandingSetupView
+      title={titleInput}
+      onTitleChange={setTitleInput}
+      source={source}
+      onSourceChange={setSource}
+      isStarting={captureStatus === 'requesting_permission'}
+      errorMsg={errorMsg}
+      onStart={() => void handleStart()}
+    />
   );
 }

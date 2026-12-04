@@ -1,4 +1,6 @@
+import fs from 'node:fs';
 import http from 'node:http';
+import path from 'node:path';
 import express, { type Express } from 'express';
 import { loadServerConfig, type ServerConfig } from './config.js';
 import {
@@ -28,6 +30,7 @@ export interface AppServerOptions {
   batchService?: BatchTranscriptionService | null;
   intelligenceService?: IntelligenceService | null;
   stopDrainMs?: number;
+  distDir?: string;
 }
 
 export function createExpressApp(options: {
@@ -35,6 +38,7 @@ export function createExpressApp(options: {
   store: MeetingStore;
   batchService: BatchTranscriptionService | null;
   intelligenceService: IntelligenceService | null;
+  distDir?: string;
 }): Express {
   const app = express();
   app.use(express.json({ limit: '1mb' }));
@@ -61,6 +65,20 @@ export function createExpressApp(options: {
   );
 
   app.use('/api/share', createShareRouter({ store: options.store }));
+
+  // Any unknown API route returns JSON 404 instead of falling through to SPA HTML
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'API endpoint not found.' });
+  });
+
+  const distDir = options.distDir ?? path.resolve('dist');
+  const indexHtml = path.join(distDir, 'index.html');
+  if (fs.existsSync(indexHtml)) {
+    app.use(express.static(distDir));
+    app.get(/^(?!\/api(?:\/|$)|\/ws(?:\/|$)).*/, (_req, res) => {
+      res.sendFile(indexHtml);
+    });
+  }
 
   return app;
 }
@@ -105,7 +123,13 @@ export function createVinxaServer(options: AppServerOptions = {}) {
           })
         : null;
 
-  const app = createExpressApp({ config, store, batchService, intelligenceService });
+  const app = createExpressApp({
+    config,
+    store,
+    batchService,
+    intelligenceService,
+    distDir: options.distDir,
+  });
   const httpServer = http.createServer(app);
 
   const wss = attachTranscribeGateway(httpServer, {

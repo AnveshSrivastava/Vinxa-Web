@@ -90,6 +90,10 @@ export function toSharedMeetingDto(record: MeetingRecordInternal): SharedMeeting
   };
 }
 
+export type ToggleActionItemResult =
+  | { ok: true; meeting: MeetingRecordInternal }
+  | { ok: false; reason: 'MEETING_NOT_FOUND' | 'ITEM_NOT_FOUND' };
+
 export interface MeetingStore {
   createMeeting(input: {
     id?: string;
@@ -101,6 +105,11 @@ export interface MeetingStore {
   getByShareToken(token: string): Promise<MeetingRecordInternal | null>;
   generateShareToken(meetingId: string): Promise<string | null>;
   updateTitle(id: string, title: string): Promise<MeetingRecordInternal | null>;
+  toggleActionItemStatus(
+    meetingId: string,
+    itemId: string,
+    status: 'pending' | 'completed'
+  ): Promise<ToggleActionItemResult>;
   upsertLiveSegment(meetingId: string, segment: LiveTranscriptSegment): Promise<void>;
   markProcessingStarted(
     meetingId: string,
@@ -203,6 +212,23 @@ export class InMemoryMeetingStore implements MeetingStore {
     rec.title = title.trim() || rec.title;
     rec.updatedAt = Date.now();
     return structuredClone(rec);
+  }
+
+  async toggleActionItemStatus(
+    meetingId: string,
+    itemId: string,
+    status: 'pending' | 'completed'
+  ): Promise<ToggleActionItemResult> {
+    const rec = this.records.get(meetingId);
+    if (!rec) return { ok: false, reason: 'MEETING_NOT_FOUND' };
+    if (!rec.notes) return { ok: false, reason: 'ITEM_NOT_FOUND' };
+
+    const item = rec.notes.actionItems.find((a) => a.id === itemId);
+    if (!item) return { ok: false, reason: 'ITEM_NOT_FOUND' };
+
+    item.status = status;
+    rec.updatedAt = Date.now();
+    return { ok: true, meeting: structuredClone(rec) };
   }
 
   async upsertLiveSegment(meetingId: string, segment: LiveTranscriptSegment): Promise<void> {

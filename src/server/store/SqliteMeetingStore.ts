@@ -17,6 +17,7 @@ import {
   generateCryptographicShareToken,
   type MeetingRecordInternal,
   type MeetingStore,
+  type ToggleActionItemResult,
 } from './MeetingStore.js';
 
 interface MeetingRow {
@@ -242,6 +243,35 @@ export class SqliteMeetingStore implements MeetingStore {
       .prepare('UPDATE meetings SET title = ?, updated_at = ? WHERE id = ?')
       .run(nextTitle, Date.now(), id);
     return this.getMeeting(id);
+  }
+
+  async toggleActionItemStatus(
+    meetingId: string,
+    itemId: string,
+    status: 'pending' | 'completed'
+  ): Promise<ToggleActionItemResult> {
+    const current = await this.getMeeting(meetingId);
+    if (!current) return { ok: false, reason: 'MEETING_NOT_FOUND' };
+    if (!current.notes) return { ok: false, reason: 'ITEM_NOT_FOUND' };
+
+    const idx = current.notes.actionItems.findIndex((a) => a.id === itemId);
+    if (idx === -1) return { ok: false, reason: 'ITEM_NOT_FOUND' };
+
+    const updatedActionItems = current.notes.actionItems.map((a, i) =>
+      i === idx ? { ...a, status } : a
+    );
+    const now = Date.now();
+    this.runInTransaction(() => {
+      this.db
+        .prepare('UPDATE insights SET action_items_json = ? WHERE meeting_id = ?')
+        .run(JSON.stringify(updatedActionItems), meetingId);
+      this.db
+        .prepare('UPDATE meetings SET updated_at = ? WHERE id = ?')
+        .run(now, meetingId);
+    });
+
+    const refreshed = await this.getMeeting(meetingId);
+    return { ok: true, meeting: refreshed! };
   }
 
   async upsertLiveSegment(meetingId: string, segment: LiveTranscriptSegment): Promise<void> {

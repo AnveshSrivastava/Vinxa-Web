@@ -21,6 +21,10 @@ const PatchMeetingSchema = z.object({
   title: z.string().trim().min(1).max(160),
 });
 
+const PatchActionItemSchema = z.object({
+  status: z.enum(['pending', 'completed']),
+});
+
 async function safeUnlink(filePath: string | null | undefined): Promise<void> {
   if (!filePath) return;
   await fsp.unlink(filePath).catch(() => {});
@@ -86,6 +90,32 @@ export function createMeetingsRouter(options: {
       return;
     }
     res.json(toMeetingDto(updated));
+  });
+
+  router.patch('/:id/action-items/:itemId', async (req, res) => {
+    const parsed = PatchActionItemSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid action item status.' });
+      return;
+    }
+
+    const result = await options.store.toggleActionItemStatus(
+      req.params.id,
+      req.params.itemId,
+      parsed.data.status
+    );
+
+    if (!result.ok) {
+      res.status(404).json({
+        error:
+          result.reason === 'MEETING_NOT_FOUND'
+            ? 'Meeting not found.'
+            : 'Action item not found.',
+      });
+      return;
+    }
+
+    res.status(200).json(toMeetingDto(result.meeting));
   });
 
   async function runIntelligence(meetingId: string) {
