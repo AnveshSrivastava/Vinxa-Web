@@ -1,0 +1,24 @@
+# Vinxa Web — Phase Status
+
+| Phase | Name | Status | Notes |
+|---|---|---|---|
+| **0** | Product Discovery & Architecture Lock | **APPROVED** | Lean docs & architecture locked and committed. |
+| **1** | Environment & Gemini Integration Validation | **PROPOSED** | Phase 1 proposal submitted for approval. |
+| **2** | Audio Capture Engine | NOT STARTED | — |
+| **3** | Real-Time Transcription | NOT STARTED | — |
+| **4** | Final Transcription Enrichment | NOT STARTED | — |
+| **5** | Meeting Intelligence | NOT STARTED | — |
+| **6** | Persistence & Sharing | NOT STARTED | — |
+| **7** | Frontend Product Experience & Integration | NOT STARTED | — |
+| **8** | End-to-End QA & Deployment | NOT STARTED | — |
+
+## Locked Architectural Decisions (Phase 0)
+
+- **Audio Modes:** Microphone and Browser Tab as separate modes; Combined Mic + Tab deferred.
+- **Database:** 4 SQLite tables (`meetings`, `speakers`, `transcript_segments`, `insights`); processing status stored on `meetings`.
+- **Transcription Strategy:** Stage 2 (`gemini-3.5-transcribe`) is the authoritative final transcript; Stage 1 (`gemini-3.5-transcribe-live`) preserved as fallback. No custom reconciliation engine unless Phase 1/4 testing demonstrates necessity.
+- **Speaker Labels:** Honest generic labels (`Speaker 1`, `Speaker 2`, `Unknown Speaker`).
+- **Audio Retention:** Preserve audio temporarily during recording/processing; delete automatically after successful processing (retain only on failure for retry).
+- **Access & Sharing:** No user auth and no global meeting listing; unique read-only `shareToken` for cross-device public access.
+- **Intelligence Model:** Determined empirically in Phase 1 based on API key access.
+- **Hosting:** Decide simplest persistent-storage deployment option after Phase 1 validation.

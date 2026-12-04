@@ -1,0 +1,22 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+build/
+
+# Environment & secrets
+.env
+.env.local
+.env.*.local
+
+# Runtime storage & database
+storage/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+
+# Logs & OS files
+*.log
+.DS_Store
