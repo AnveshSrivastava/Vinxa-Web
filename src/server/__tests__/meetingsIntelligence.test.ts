@@ -83,7 +83,7 @@ describe('meetings intelligence pipeline & idempotent reanalysis', () => {
     };
 
     const srv = createVinxaServer({
-      config: { ...loadServerConfig(), tempAudioDir: tempDir },
+      config: { ...loadServerConfig(), tempAudioDir: tempDir, databasePath: ':memory:' },
       batchService,
       intelligenceService,
       sessionFactory: null,

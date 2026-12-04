@@ -16,7 +16,9 @@ import {
   type LiveSessionFactory,
 } from './gemini/GeminiLiveService.js';
 import { createMeetingsRouter } from './routes/meetings.js';
-import { InMemoryMeetingStore, type MeetingStore } from './store/MeetingStore.js';
+import { createShareRouter } from './routes/share.js';
+import type { MeetingStore } from './store/MeetingStore.js';
+import { SqliteMeetingStore } from './store/SqliteMeetingStore.js';
 import { attachTranscribeGateway } from './ws/transcribeGateway.js';
 
 export interface AppServerOptions {
@@ -58,12 +60,14 @@ export function createExpressApp(options: {
     })
   );
 
+  app.use('/api/share', createShareRouter({ store: options.store }));
+
   return app;
 }
 
 export function createVinxaServer(options: AppServerOptions = {}) {
   const config = options.config ?? loadServerConfig();
-  const store = options.store ?? new InMemoryMeetingStore();
+  const store = options.store ?? new SqliteMeetingStore(config.databasePath);
 
   const sessionFactory =
     options.sessionFactory !== undefined
@@ -116,7 +120,10 @@ export function createVinxaServer(options: AppServerOptions = {}) {
         client.terminate();
       }
       wss.close(() => {
-        httpServer.close(() => resolve());
+        httpServer.close(() => {
+          store.close?.();
+          resolve();
+        });
       });
     });
 

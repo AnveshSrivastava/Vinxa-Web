@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import type {
   AudioSourceMode,
   LiveTranscriptSegment,
@@ -6,6 +6,7 @@ import type {
   MeetingNotes,
   MeetingStatus,
   ProcessingStage,
+  SharedMeetingDto,
   Speaker,
   TranscriptSegment,
 } from '../../shared/protocol.js';
@@ -24,12 +25,17 @@ export interface MeetingRecordInternal {
   audioPath: string | null;
   audioMimeType: string | null;
   audioDeletedAt: number | null;
+  shareToken: string | null;
   speakers: Speaker[];
   liveSegments: TranscriptSegment[];
   finalSegments: TranscriptSegment[];
   notes: MeetingNotes | null;
   createdAt: number;
   updatedAt: number;
+}
+
+export function generateCryptographicShareToken(): string {
+  return randomBytes(32).toString('base64url');
 }
 
 export function toMeetingDto(record: MeetingRecordInternal): MeetingDto {
@@ -48,6 +54,7 @@ export function toMeetingDto(record: MeetingRecordInternal): MeetingDto {
     endedAt: record.endedAt,
     durationMs: record.durationMs,
     audioDeletedAt: record.audioDeletedAt,
+    shareToken: record.shareToken,
     canRetry: Boolean(record.audioPath && (record.status === 'partial' || record.status === 'failed')),
     canAnalyze: Boolean(
       activeTranscript.length > 0 &&
@@ -61,6 +68,28 @@ export function toMeetingDto(record: MeetingRecordInternal): MeetingDto {
   };
 }
 
+/**
+ * Strictly sanitized read-only public projection.
+ * Intentionally omits owner meeting UUID (`id`), internal audio paths, retry state, and processing errors.
+ */
+export function toSharedMeetingDto(record: MeetingRecordInternal): SharedMeetingDto {
+  const activeTranscript =
+    record.finalSegments.length > 0 ? record.finalSegments : record.liveSegments;
+
+  return {
+    title: record.title,
+    source: record.source,
+    status: record.status,
+    startedAt: record.startedAt,
+    endedAt: record.endedAt,
+    durationMs: record.durationMs,
+    speakers: record.speakers,
+    transcript: activeTranscript,
+    notes: record.notes,
+    shared: true,
+  };
+}
+
 export interface MeetingStore {
   createMeeting(input: {
     id?: string;
@@ -69,6 +98,8 @@ export interface MeetingStore {
     startedAt?: number;
   }): Promise<MeetingRecordInternal>;
   getMeeting(id: string): Promise<MeetingRecordInternal | null>;
+  getByShareToken(token: string): Promise<MeetingRecordInternal | null>;
+  generateShareToken(meetingId: string): Promise<string | null>;
   updateTitle(id: string, title: string): Promise<MeetingRecordInternal | null>;
   upsertLiveSegment(meetingId: string, segment: LiveTranscriptSegment): Promise<void>;
   markProcessingStarted(
@@ -102,6 +133,7 @@ export interface MeetingStore {
     errorMessage: string
   ): Promise<MeetingRecordInternal | null>;
   incrementRetry(meetingId: string): Promise<MeetingRecordInternal | null>;
+  close?(): void;
 }
 
 export class InMemoryMeetingStore implements MeetingStore {
@@ -129,6 +161,7 @@ export class InMemoryMeetingStore implements MeetingStore {
       audioPath: null,
       audioMimeType: null,
       audioDeletedAt: null,
+      shareToken: null,
       speakers: [],
       liveSegments: [],
       finalSegments: [],
@@ -143,6 +176,25 @@ export class InMemoryMeetingStore implements MeetingStore {
   async getMeeting(id: string): Promise<MeetingRecordInternal | null> {
     const rec = this.records.get(id);
     return rec ? structuredClone(rec) : null;
+  }
+
+  async getByShareToken(token: string): Promise<MeetingRecordInternal | null> {
+    for (const rec of this.records.values()) {
+      if (rec.shareToken === token) {
+        return structuredClone(rec);
+      }
+    }
+    return null;
+  }
+
+  async generateShareToken(meetingId: string): Promise<string | null> {
+    const rec = this.records.get(meetingId);
+    if (!rec) return null;
+    if (!rec.shareToken) {
+      rec.shareToken = generateCryptographicShareToken();
+      rec.updatedAt = Date.now();
+    }
+    return rec.shareToken;
   }
 
   async updateTitle(id: string, title: string): Promise<MeetingRecordInternal | null> {

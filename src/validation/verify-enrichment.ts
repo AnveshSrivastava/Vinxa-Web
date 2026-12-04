@@ -48,7 +48,7 @@ async function main() {
   }
 
   const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'vinxa-p4-real-'));
-  const srv = createVinxaServer({ config: { ...config, tempAudioDir: tempDir } });
+  const srv = createVinxaServer({ config: { ...config, tempAudioDir: tempDir, databasePath: ':memory:' } });
   await new Promise<void>((res) => srv.httpServer.listen(0, '127.0.0.1', res));
   const port = (srv.httpServer.address() as AddressInfo).port;
   const baseUrl = `http://127.0.0.1:${port}`;

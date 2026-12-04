@@ -308,5 +308,17 @@ export function createMeetingsRouter(options: {
     }
   });
 
+  router.post('/:id/share', async (req, res) => {
+    const shareToken = await options.store.generateShareToken(req.params.id);
+    if (!shareToken) {
+      res.status(404).json({ error: 'Meeting not found.' });
+      return;
+    }
+    res.status(200).json({
+      shareToken,
+      sharePath: `/s/${shareToken}`,
+    });
+  });
+
   return router;
 }

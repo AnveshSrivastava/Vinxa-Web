@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import { Mic, Monitor, Pause, Play, Square, AlertCircle, RotateCw } from 'lucide-react';
+import { Mic, Monitor, Pause, Play, Square, AlertCircle, RotateCw, Share2, Copy } from 'lucide-react';
 import { AudioCaptureEngine } from '../audio/AudioCaptureEngine';
 import type { AudioSourceMode, CaptureStatus, RecordedAudioResult } from '../audio/types';
 import type {
   LiveConnectionState,
   LiveTranscriptSegment,
   MeetingDto,
+  ShareLinkResponse,
 } from '../shared/protocol';
 import { LiveTranscriptionClient } from '../transcription/LiveTranscriptionClient';
+import { SharedReportView } from './SharedReportView';
 
 function formatDuration(ms: number): string {
   const totalSec = Math.floor(ms / 1000);
@@ -17,6 +19,15 @@ function formatDuration(ms: number): string {
 }
 
 export function App() {
+  const shareMatch = window.location.pathname.match(/^\/s\/([^/]+)$/);
+  if (shareMatch) {
+    return <SharedReportView token={decodeURIComponent(shareMatch[1])} />;
+  }
+
+  return <OwnerWorkspaceView />;
+}
+
+function OwnerWorkspaceView() {
   const engineRef = useRef<AudioCaptureEngine | null>(null);
   const liveClientRef = useRef<LiveTranscriptionClient | null>(null);
   const activeMeetingIdRef = useRef<string | null>(null);
@@ -42,6 +53,8 @@ export function App() {
   const [meeting, setMeeting] = useState<MeetingDto | null>(null);
   const [isEnriching, setIsEnriching] = useState(false);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [sharePath, setSharePath] = useState<string | null>(null);
+  const [copiedShare, setCopiedShare] = useState(false);
 
   useEffect(() => {
     if (!recorded) {
@@ -66,14 +79,18 @@ export function App() {
   }, [status]);
 
   useEffect(() => {
+    const pathMatch = window.location.pathname.match(/^\/meetings\/([A-Za-z0-9_-]+)$/);
     const params = new URLSearchParams(window.location.search);
-    const initialId = params.get('meetingId');
+    const initialId = pathMatch?.[1] ?? params.get('meetingId');
     if (!initialId) return;
     void fetch(`/api/meetings/${encodeURIComponent(initialId)}`)
       .then(async (r) => {
         if (!r.ok) return;
         const data = (await r.json()) as MeetingDto;
         setMeeting(data);
+        if (data.shareToken) {
+          setSharePath(`/s/${data.shareToken}`);
+        }
       })
       .catch(() => {});
   }, []);
@@ -166,6 +183,31 @@ export function App() {
     }
   }
 
+  async function handleGenerateShare() {
+    if (!meeting) return;
+    setCopiedShare(false);
+    try {
+      const res = await fetch(`/api/meetings/${encodeURIComponent(meeting.id)}/share`, {
+        method: 'POST',
+      });
+      if (!res.ok) {
+        throw new Error(`Share failed (${res.status})`);
+      }
+      const data = (await res.json()) as ShareLinkResponse;
+      setSharePath(data.sharePath);
+      setMeeting((prev) => (prev ? { ...prev, shareToken: data.shareToken } : prev));
+    } catch (err) {
+      setNoticeMsg(`Share link generation failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  async function handleCopyShareUrl() {
+    if (!sharePath) return;
+    const fullUrl = `${window.location.origin}${sharePath}`;
+    await navigator.clipboard?.writeText(fullUrl).catch(() => {});
+    setCopiedShare(true);
+  }
+
   async function handleStart() {
     setErrorMsg(null);
     setNoticeMsg(null);
@@ -177,6 +219,8 @@ export function App() {
     setInterimText('');
     setLiveDetail(null);
     setMeeting(null);
+    setSharePath(null);
+    setCopiedShare(false);
 
     liveClientRef.current?.dispose();
     await engineRef.current?.dispose();
@@ -459,16 +503,42 @@ export function App() {
         <section className="card">
           <div className="row" style={{ justifyContent: 'space-between' }}>
             <h2 style={{ margin: 0, fontSize: 16 }}>Meeting Intelligence (Stage 3)</h2>
-            {meeting.canAnalyze && (
+            <div className="row">
+              {meeting.canAnalyze && (
+                <button
+                  type="button"
+                  disabled={isEnriching || isAnalyzing}
+                  onClick={() => void handleReanalyze()}
+                >
+                  <RotateCw size={15} /> {isAnalyzing ? 'Analyzing...' : 'Re-run Analysis'}
+                </button>
+              )}
               <button
                 type="button"
+                className="primary"
                 disabled={isEnriching || isAnalyzing}
-                onClick={() => void handleReanalyze()}
+                onClick={() => void handleGenerateShare()}
               >
-                <RotateCw size={15} /> {isAnalyzing ? 'Analyzing...' : 'Re-run Analysis'}
+                <Share2 size={15} /> {sharePath ? 'Share Link Ready' : 'Generate Share Link'}
               </button>
-            )}
+            </div>
           </div>
+
+          {sharePath && (
+            <div className="notice" style={{ marginTop: 10 }} role="note">
+              <div style={{ marginBottom: 6 }}>
+                Anyone with this link can view this report in read-only mode:
+              </div>
+              <div className="row">
+                <a href={sharePath} target="_blank" rel="noreferrer">
+                  {window.location.origin}{sharePath}
+                </a>
+                <button type="button" onClick={() => void handleCopyShareUrl()}>
+                  <Copy size={14} /> {copiedShare ? 'Copied' : 'Copy Link'}
+                </button>
+              </div>
+            </div>
+          )}
 
           {!meeting.notes && (
             <p className="muted" style={{ marginTop: 8 }}>

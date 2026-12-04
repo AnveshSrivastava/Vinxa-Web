@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WebSocket } from 'ws';
 import { encodePcmFrame, type ServerWsMessage } from '../../shared/protocol.js';
 import { createVinxaServer } from '../app.js';
+import { loadServerConfig } from '../config.js';
 import type { LiveSessionCallbacks } from '../gemini/GeminiLiveService.js';
 
 describe('transcribeGateway', () => {
@@ -22,6 +23,7 @@ describe('transcribeGateway', () => {
     let capturedCallbacks: LiveSessionCallbacks | null = null;
 
     const srv = createVinxaServer({
+      config: { ...loadServerConfig(), databasePath: ':memory:' },
       stopDrainMs: 50,
       sessionFactory: async (callbacks) => {
         capturedCallbacks = callbacks;
@@ -80,7 +82,10 @@ describe('transcribeGateway', () => {
   });
 
   it('reports MISSING_API_KEY and degraded status cleanly when no sessionFactory is available', async () => {
-    const srv = createVinxaServer({ sessionFactory: null });
+    const srv = createVinxaServer({
+      config: { ...loadServerConfig(), databasePath: ':memory:' },
+      sessionFactory: null,
+    });
     closeServer = srv.close;
 
     await new Promise<void>((res) => srv.httpServer.listen(0, '127.0.0.1', res));

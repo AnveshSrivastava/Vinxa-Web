@@ -89,12 +89,31 @@ export interface MeetingDto {
   endedAt: number | null;
   durationMs: number;
   audioDeletedAt: number | null;
+  shareToken: string | null;
   canRetry: boolean;
   canAnalyze: boolean;
   speakers: Speaker[];
   transcript: TranscriptSegment[];
   liveFallbackSegments: TranscriptSegment[];
   notes: MeetingNotes | null;
+}
+
+export interface SharedMeetingDto {
+  title: string;
+  source: AudioSourceMode;
+  status: MeetingStatus;
+  startedAt: number;
+  endedAt: number | null;
+  durationMs: number;
+  speakers: Speaker[];
+  transcript: TranscriptSegment[];
+  notes: MeetingNotes | null;
+  shared: true;
+}
+
+export interface ShareLinkResponse {
+  shareToken: string;
+  sharePath: string;
 }
 
 export type LiveConnectionState =

@@ -13,6 +13,7 @@ export interface ServerConfig {
   geminiIntelligenceModel: string;
   geminiIntelligenceThinking: IntelligenceThinkingMode;
   tempAudioDir: string;
+  databasePath: string;
 }
 
 export function loadServerConfig(): ServerConfig {
@@ -26,6 +27,9 @@ export function loadServerConfig(): ServerConfig {
   const geminiIntelligenceThinking: IntelligenceThinkingMode =
     rawThinking === 'MINIMAL' || rawThinking === 'MEDIUM' ? rawThinking : 'LOW';
 
+  const rawDbPath = process.env.DATABASE_PATH?.trim() || 'storage/vinxa.db';
+  const databasePath = rawDbPath === ':memory:' ? ':memory:' : path.resolve(rawDbPath);
+
   return {
     port,
     geminiApiKey: process.env.GEMINI_API_KEY?.trim() || null,
@@ -35,5 +39,6 @@ export function loadServerConfig(): ServerConfig {
     geminiIntelligenceModel: process.env.GEMINI_INTELLIGENCE_MODEL?.trim() || 'gemini-3.5-flash',
     geminiIntelligenceThinking,
     tempAudioDir: path.resolve(process.env.TEMP_AUDIO_DIR?.trim() || 'storage/temp'),
+    databasePath,
   };
 }

@@ -8,8 +8,8 @@
 | **3** | Real-Time Transcription | **APPROVED** | Express/`ws` relay, `GeminiLiveService` (`v1beta`), `LiveTranscriptAssembler`, `LiveTranscriptionClient`, 16/16 unit tests, real WS relay integration, and Chrome WS-drop survival verified and committed. |
 | **4** | Final Transcription Enrichment | **APPROVED** | `GeminiBatchTranscriptionService` (`v1alpha`), `TranscriptReconciler`, `MeetingStore`, upload/retry routes, 25/25 unit/route tests, real `.wav` & Chrome `audio/webm;codecs=opus` batch checks passed and committed. |
 | **5** | Meeting Intelligence | **APPROVED** | `GeminiIntelligenceService` (`gemini-3.5-flash`, `LOW` thinking: `6.76s`), `EvidenceValidator`, `/analyze` endpoint, 31/31 unit/route tests, 9-case adversarial check, and Chrome WebM Stage 2+3 E2E passed and committed. |
-| **6** | Persistence & Sharing | **PROPOSED** | Phase 6 proposal submitted for approval. |
-| **7** | Frontend Product Experience & Integration | NOT STARTED | — |
+| **6** | Persistence & Sharing | **APPROVED** | 4-table `node:sqlite` DB (`SqliteMeetingStore`), cryptographic `shareToken`, read-only `/api/share/:token` + `/s/:token`, `GET /api/meetings` disabled, 33/33 tests + real server-restart incognito Chrome check passed and committed. |
+| **7** | Frontend Product Experience & Integration | **PROPOSED** | Phase 7 proposal submitted for approval. |
 | **8** | End-to-End QA & Deployment | NOT STARTED | — |
 
 ## Locked Architectural Decisions (Phase 0)
