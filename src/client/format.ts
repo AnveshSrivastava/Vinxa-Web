@@ -15,16 +15,16 @@ export function formatTimestamp(epochMs: number): string {
 }
 
 const SPEAKER_PALETTE = [
-  'bg-indigo-500/15 text-indigo-300 border-indigo-500/30',
-  'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
-  'bg-sky-500/15 text-sky-300 border-sky-500/30',
-  'bg-violet-500/15 text-violet-300 border-violet-500/30',
-  'bg-teal-500/15 text-teal-300 border-teal-500/30',
+  'bg-[#FFE5D4] text-[#A83E20] border-[#F5BFA3]',
+  'bg-[#E7F6EC] text-[#1F6B45] border-[#B7E4C7]',
+  'bg-[#EAF4FB] text-[#1F5E8C] border-[#BFE0F5]',
+  'bg-[#F3ECFC] text-[#5B3B99] border-[#D9C7F5]',
+  'bg-[#FFF0DC] text-[#9A4E12] border-[#F7D3A1]',
 ];
 
 export function getSpeakerBadgeClass(speakerLabel?: string, uncertain?: boolean): string {
   if (uncertain || !speakerLabel || speakerLabel === 'Unknown Speaker') {
-    return 'bg-amber-500/15 text-amber-300 border-amber-500/30';
+    return 'bg-[#FFF4D6] text-[#8F5B0B] border-[#F3D89B]';
   }
   const match = /(\d+)$/.exec(speakerLabel);
   const idx = match ? (Number(match[1]) - 1) % SPEAKER_PALETTE.length : 0;

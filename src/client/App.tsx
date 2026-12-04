@@ -424,8 +424,8 @@ function OwnerWorkspaceView() {
 
   if (loadingInitial) {
     return (
-      <div className="min-h-screen flex items-center justify-center px-4">
-        <div className="rounded-2xl bg-[#111827] border border-slate-800 px-6 py-5 text-sm text-slate-300">
+      <div className="min-h-screen flex items-center justify-center px-4 bg-[#FFF8F3]">
+        <div className="rounded-2xl bg-[#FFFDFB] border border-[#F3D8C8] px-6 py-5 text-sm text-[#7A6256] shadow-sm shadow-[#E8C5B0]/25">
           Loading meeting report…
         </div>
       </div>
@@ -434,13 +434,13 @@ function OwnerWorkspaceView() {
 
   if (initialNotFound) {
     return (
-      <div className="min-h-screen flex items-center justify-center px-4">
-        <div className="w-full max-w-md rounded-2xl bg-[#111827] border border-rose-500/30 p-6 space-y-4">
-          <div className="flex items-start gap-3 text-rose-200">
-            <AlertCircle className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
+      <div className="min-h-screen flex items-center justify-center px-4 bg-[#FFF8F3]">
+        <div className="w-full max-w-md rounded-2xl bg-[#FFFDFB] border border-[#F5C2BE] p-6 space-y-4 shadow-sm shadow-[#E8C5B0]/25">
+          <div className="flex items-start gap-3 text-[#A8322D]">
+            <AlertCircle className="w-5 h-5 text-[#D1433E] shrink-0 mt-0.5" />
             <div className="space-y-1">
-              <h1 className="text-base font-semibold text-slate-100">Meeting Not Found</h1>
-              <p className="text-sm text-slate-400">{initialNotFound}</p>
+              <h1 className="text-base font-semibold text-[#2D1E17]">Meeting Not Found</h1>
+              <p className="text-sm text-[#7A6256]">{initialNotFound}</p>
             </div>
           </div>
           <button
@@ -449,7 +449,7 @@ function OwnerWorkspaceView() {
               setInitialNotFound(null);
               handleResetToNewMeeting();
             }}
-            className="rounded-xl bg-indigo-500 hover:bg-indigo-400 px-4 py-2 text-sm font-medium text-white"
+            className="rounded-xl bg-[#F4845F] hover:bg-[#E56B45] px-4 py-2 text-sm font-medium text-white shadow-sm shadow-[#F4845F]/25"
           >
             Start a New Meeting
           </button>
